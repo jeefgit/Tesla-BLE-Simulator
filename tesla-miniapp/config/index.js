@@ -17,7 +17,10 @@ const CFG = {
   SCAN_SECONDS: 1,
   RECONNECT_INTERVAL_MS: 3000,
   CONNECT_TIMEOUT_MS: 10000,
-  MTU_TARGET: 515, // setBLEMTU 目标值（512 payload + 3B ATT 头），失败回退 20B 分片
+  MTU_TARGET: 515, // setBLEMTU 目标值（512 payload + 3B ATT 头）
+  MTU_STEP: 20, // setBLEMTU 失败时逐档下调的步长
+  MTU_MIN: 23, // ATT 最小 MTU（载荷 20B）
+  MTU_FALLBACK: 185, // setBLEMTU/getBLEMTU 都不可用时按 iOS 常见自动协商值兜底（载荷 182B）
   // 加密握手
   HANDSHAKE_RETRY_MS: 2000,
   HANDSHAKE_MAX_RETRY: 3,

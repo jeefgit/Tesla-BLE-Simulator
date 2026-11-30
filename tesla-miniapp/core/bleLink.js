@@ -327,15 +327,44 @@ class BleLink {
 
   // ── MTU ───────────────────────────────────────────────────────────
   async _negotiateMtu() {
-    try {
-      await wxp(wx.setBLEMTU, { deviceId: this._deviceId, mtu: CFG.MTU_TARGET });
-      this._chunkSize = CFG.MTU_TARGET - 3;
-      this._log('[mtu] 协商成功 mtu=' + CFG.MTU_TARGET + ' 分片=' + this._chunkSize + 'B');
-    } catch (e) {
-      // iOS 系统自动协商不可设置；回退 20B 分片（对任何 MTU 都安全）
-      this._chunkSize = 20;
-      this._log('[mtu] setBLEMTU 失败，回退 20B 分片: ' + e.message);
+    let lastErr = null;
+    // 逐档尝试：MTU_TARGET 起，每档 -MTU_STEP，直到 MTU_MIN。部分平台对所有档位
+    // 都不支持，但个别 ROM 只拒绝偏大的值，下调后能成功，所以不首个失败就放弃。
+    for (let mtu = CFG.MTU_TARGET; mtu >= CFG.MTU_MIN; mtu -= CFG.MTU_STEP) {
+      try {
+        await wxp(wx.setBLEMTU, { deviceId: this._deviceId, mtu });
+        this._chunkSize = mtu - 3;
+        this._log('[mtu] 协商成功 mtu=' + mtu + ' 分片=' + this._chunkSize + 'B');
+        return;
+      } catch (e) {
+        lastErr = e;
+      }
     }
+
+    // 所有档位都失败：读取系统已协商的实际 MTU（iOS 可能不支持该接口）
+    const sysMtu = await this._readMtu();
+    if (sysMtu > CFG.MTU_MIN) {
+      this._chunkSize = sysMtu - 3;
+      this._log('[mtu] setBLEMTU 全部失败，读取系统 mtu=' + sysMtu + ' 分片=' + this._chunkSize + 'B');
+      return;
+    }
+
+    // 读不到就按常见自动协商值兜底，不再直接回退 20B；
+    // 若实际 MTU 更小，send() 会在首片写入失败时自动降档。
+    this._chunkSize = CFG.MTU_FALLBACK - 3;
+    this._log('[mtu] setBLEMTU/getBLEMTU 不可用，按 mtu=' + CFG.MTU_FALLBACK +
+      ' 兜底，分片=' + this._chunkSize + 'B: ' + (lastErr ? lastErr.message : ''));
+  }
+
+  _readMtu() {
+    return new Promise((resolve) => {
+      if (typeof wx.getBLEMTU !== 'function') return resolve(0);
+      wx.getBLEMTU({
+        deviceId: this._deviceId,
+        success: (res) => resolve(Number(res && res.mtu) || 0),
+        fail: () => resolve(0),
+      });
+    });
   }
 
   // ── 订阅 ──────────────────────────────────────────────────────────
@@ -486,11 +515,28 @@ class BleLink {
     let payload = bytes;
     if (payload instanceof ArrayBuffer) payload = new Uint8Array(payload);
     if (!payload || payload.length === 0) throw new Error('拒绝发送空帧');
-    const chunks = Math.max(1, Math.ceil(payload.length / this._chunkSize));
-    this._log('[tx] ' + payload.length + 'B → ' + chunks + ' 包（单片 ≤' + this._chunkSize + 'B）');
-    for (let off = 0, idx = 0; off < payload.length; off += this._chunkSize, idx++) {
-      const part = payload.subarray(off, Math.min(off + this._chunkSize, payload.length));
-      await this._writeOnce(part, idx, chunks);
+    // 分片写入。setBLEMTU 不可用时兜底值可能大于实际 MTU，
+    // 首片失败就减半分片重试，最低回到 20B，避免整条链路不可用。
+    for (;;) {
+      const chunkSize = this._chunkSize;
+      const chunks = Math.max(1, Math.ceil(payload.length / chunkSize));
+      this._log('[tx] ' + payload.length + 'B → ' + chunks + ' 包（单片 ≤' + chunkSize + 'B）');
+      let idx = 0;
+      try {
+        for (let off = 0; off < payload.length; off += chunkSize, idx++) {
+          const part = payload.subarray(off, Math.min(off + chunkSize, payload.length));
+          await this._writeOnce(part, idx, chunks);
+        }
+        break;
+      } catch (e) {
+        // 只有首片失败才说明这一帧一点都没写进去，降档重发是安全的
+        if (idx === 0 && chunkSize > 20) {
+          this._chunkSize = Math.max(20, Math.floor(chunkSize / 2));
+          this._log('[mtu] 首片 ' + chunkSize + 'B 写入失败，降级到 ' + this._chunkSize + 'B 重试: ' + e.message);
+          continue;
+        }
+        throw e;
+      }
     }
     this._txBytes += payload.length;
     this._txFrames += 1;
