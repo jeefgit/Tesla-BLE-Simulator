@@ -61,6 +61,10 @@ Page({
 
     // BLE 链路
     this._link = new BleLink();
+    // BleLink 的 [state] 日志与下面的 state 回调重复，过滤掉其余全部转发
+    this._link.on('log', (m) => {
+      if (m.indexOf('[state] ') !== 0) this.pushLog(m);
+    });
     this._link.on('state', (s) => {
       this._vstate.setLink(s.state, s.detail);
       this.setData({ stateText: s.state + (s.detail ? ' · ' + s.detail : '') });
@@ -309,6 +313,7 @@ Page({
     this._logs = this._logs || [];
     this._logs.push(ts + ' ' + line);
     if (this._logs.length > MAX_LOG) this._logs.splice(0, this._logs.length - MAX_LOG);
+    console.log('[tesla] ' + ts + ' ' + line);
     this.setData({ logs: this._logs.slice() });
   },
 

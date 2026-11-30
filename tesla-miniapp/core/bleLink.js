@@ -487,6 +487,7 @@ class BleLink {
     if (payload instanceof ArrayBuffer) payload = new Uint8Array(payload);
     if (!payload || payload.length === 0) throw new Error('拒绝发送空帧');
     const chunks = Math.max(1, Math.ceil(payload.length / this._chunkSize));
+    this._log('[tx] ' + payload.length + 'B → ' + chunks + ' 包（单片 ≤' + this._chunkSize + 'B）');
     for (let off = 0, idx = 0; off < payload.length; off += this._chunkSize, idx++) {
       const part = payload.subarray(off, Math.min(off + this._chunkSize, payload.length));
       await this._writeOnce(part, idx, chunks);
