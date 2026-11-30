@@ -55,6 +55,35 @@ function formatScanDevice(d) {
   };
 }
 
+// ── 当前位置 ──────────────────────────────────────────────────────
+const MAP_GEOCODER_URL = 'https://apis.map.qq.com/ws/geocoder/v1/';
+const GEO_REFRESH_MS = 60000; // 地址最短重解析间隔（定位本身是秒级持续回调）
+const GEO_MIN_MOVE_M = 50;    // 移动超过该距离才重新解析地址
+
+function loadMapKey() {
+  try {
+    const secret = require('../../config/secret.js');
+    return String(secret.MAP_KEY || '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+function fmtCoord(v) {
+  return Number(v).toFixed(5);
+}
+
+// 两坐标点距离（米），用于节流逆地址解析
+function distanceMeters(aLat, aLng, bLat, bLng) {
+  const R = 6371000;
+  const rad = Math.PI / 180;
+  const dLat = (bLat - aLat) * rad;
+  const dLng = (bLng - aLng) * rad;
+  const h = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+    + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 Page({
   data: {
     vin: '',
@@ -70,9 +99,12 @@ Page({
     pair: { active: false, phase: '', title: '', sub: '', countdown: 0, sends: 0, maxSends: 0 },
     // 设备选择浮层：扫描到的 BLE 设备列表，由用户手动选择要连接的车
     scan: { active: false, devices: [], hint: '', targetsText: '' },
+    // 当前位置：state = locating|ok|coord|denied，text 主文案，sub 副文案
+    location: { state: 'locating', text: '定位中…', sub: '' },
   },
 
   onLoad() {
+    this._mapKey = loadMapKey(); // 腾讯地图 Key（缺失时定位只显示经纬度）
     // 上次连接过的车机：优先用它的 VIN，并在加载后自动重连
     this._lastVehicle = readLastVehicle();
     const vin = String((this._lastVehicle && this._lastVehicle.vin)
@@ -138,11 +170,21 @@ Page({
     this._redrawTimer = setInterval(() => this.render(), REDRAW_MS);
   },
 
+  // 页面可见时持续定位，隐藏/卸载时停止，避免后台耗电
+  onShow() {
+    this.startLocation();
+  },
+
+  onHide() {
+    this.stopLocation();
+  },
+
   onUnload() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
     clearTimeout(this._speedCommitTimer);
     this._scanSeq = (this._scanSeq || 0) + 1;
+    this.stopLocation();
     this._link.stopScanNow();
     this._client.stop();
     this._link.disconnect();
@@ -349,6 +391,126 @@ Page({
       default:
         break;
     }
+  },
+
+  // ── 当前位置（持续定位 + 逆地址解析） ────────────────────────────
+  setLoc(patch) {
+    this.setData({ location: Object.assign({}, this.data.location, patch) });
+  },
+
+  startLocation() {
+    if (this._locStarted) return;
+    if (typeof wx.startLocationUpdate !== 'function' || typeof wx.onLocationChange !== 'function') {
+      this.setLoc({ state: 'denied', text: '当前微信版本不支持定位', sub: '' });
+      return;
+    }
+    this._locStarted = true;
+    if (!this._mapKey) {
+      this.setLoc({ state: 'coord', text: '定位中…', sub: '未配置腾讯地图 Key' });
+    } else {
+      this.setLoc({ state: 'locating', text: '定位中…', sub: '' });
+    }
+    wx.startLocationUpdate({
+      success: () => {
+        // 位置变化通常 1s 一次，回调里再做节流
+        wx.onLocationChange((res) => this.onLocationFix(res));
+      },
+      fail: (err) => {
+        this._locStarted = false;
+        const msg = (err && err.errMsg) || '';
+        const denied = /auth|deny|denied|permission/i.test(msg);
+        this.setLoc({
+          state: 'denied',
+          text: denied ? '未授权定位，点击设置' : '定位开启失败',
+          sub: denied ? '' : msg,
+        });
+      },
+    });
+  },
+
+  stopLocation() {
+    if (!this._locStarted) return;
+    this._locStarted = false;
+    if (typeof wx.offLocationChange === 'function') {
+      try { wx.offLocationChange(); } catch (e) { /* 忽略 */ }
+    }
+    if (typeof wx.stopLocationUpdate === 'function') {
+      wx.stopLocationUpdate({ fail: () => {} });
+    }
+  },
+
+  // 未授权时点击定位块 → 打开设置页，用户允许后自动恢复定位
+  tapLocation() {
+    if (this.data.location.state !== 'denied') return;
+    if (typeof wx.openSetting !== 'function') return;
+    wx.openSetting({
+      success: (res) => {
+        if (res.authSetting && res.authSetting['scope.userLocation']) this.startLocation();
+      },
+      fail: () => {},
+    });
+  },
+
+  onLocationFix(res) {
+    const lat = Number(res && res.latitude);
+    const lng = Number(res && res.longitude);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+
+    const coords = fmtCoord(lat) + ', ' + fmtCoord(lng);
+    const moved = this._lastFix
+      ? distanceMeters(this._lastFix.lat, this._lastFix.lng, lat, lng)
+      : Infinity;
+    this._lastFix = { lat, lng };
+
+    // 主文案保持地址，副文案实时刷新坐标；没有地址时主文案直接显示坐标
+    const st = this.data.location.state;
+    if (st === 'ok') {
+      if (this.data.location.sub !== coords) this.setLoc({ sub: coords });
+    } else if (st === 'coord') {
+      if (this.data.location.text !== coords) this.setLoc({ text: coords });
+    } else {
+      this.setLoc({ state: 'locating', text: '定位中…', sub: coords });
+    }
+
+    // 逆地址解析节流：首次 / 移动 ≥50m / 超过 60s
+    const last = this._lastGeo;
+    const due = !last || moved >= GEO_MIN_MOVE_M || Date.now() - last.at >= GEO_REFRESH_MS;
+    if (due) this.resolveAddress(lat, lng, coords);
+  },
+
+  resolveAddress(lat, lng, coords) {
+    if (this._geoPending) return;
+    this._lastGeo = { at: Date.now(), lat, lng };
+    if (!this._mapKey) {
+      this.setLoc({ state: 'coord', text: coords, sub: '未配置腾讯地图 Key' });
+      return;
+    }
+    this._geoPending = true;
+    wx.request({
+      url: MAP_GEOCODER_URL,
+      data: { location: lat + ',' + lng, key: this._mapKey, get_poi: 0 },
+      timeout: 6000,
+      success: (resp) => {
+        const body = (resp && resp.data) || {};
+        const r = body.result || null;
+        if (body.status !== 0 || !r) {
+          this.setLoc({ state: 'coord', text: coords,
+            sub: '地址解析失败(' + (body.message || body.status || '未知') + ')' });
+          return;
+        }
+        const rec = r.formatted_addresses && r.formatted_addresses.recommend;
+        this.setLoc({ state: 'ok', text: rec || r.address || coords, sub: coords });
+      },
+      fail: (err) => {
+        const msg = (err && err.errMsg) || '未知错误';
+        const hint = /domain/i.test(msg) ? '（未配置 request 合法域名）' : '';
+        this.setLoc({ state: 'coord', text: coords, sub: '地址请求失败' + hint });
+        this.pushLog('[geo] ' + msg);
+      },
+      complete: () => {
+        this._geoPending = false;
+      },
+    });
   },
 
   // ── 连接控制 ──────────────────────────────────────────────────────

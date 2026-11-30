@@ -6,4 +6,8 @@
 
 module.exports = {
   CLIENT_KEY_HEX: 'REPLACE_WITH_YOUR_64_HEX_PRIVATE_KEY',
+  // 腾讯位置服务 Key（仪表盘「当前位置」逆地址解析用）。
+  // 需在小程序后台把 https://apis.map.qq.com 加入 request 合法域名，
+  // 并在「开发管理 → 接口设置」申请 getLocation/位置相关接口。
+  MAP_KEY: '',
 };

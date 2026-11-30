@@ -13,5 +13,14 @@
   },
   "style": "v2",
   "lazyCodeLoading": "requiredComponents",
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于在仪表盘上显示车辆当前所在位置"
+    }
+  },
+  "requiredPrivateInfos": [
+    "startLocationUpdate",
+    "onLocationChange"
+  ],
   "sitemapLocation": "sitemap.json"
 }
