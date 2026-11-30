@@ -41,6 +41,7 @@ Page({
     showDebug: false,
     clock: '18:00',
     stateText: 'idle',
+    connecting: false,
     statsText: '',
     logs: [],
     // 仪表 UI 模型由 WXML 渲染
@@ -68,7 +69,11 @@ Page({
     });
     this._link.on('state', (s) => {
       this._vstate.setLink(s.state, s.detail);
-      this.setData({ stateText: s.state + (s.detail ? ' · ' + s.detail : '') });
+      const busy = s.state === 'scanning' || s.state === 'connecting' || s.state === 'reconnecting';
+      this.setData({
+        stateText: s.state + (s.detail ? ' · ' + s.detail : ''),
+        connecting: busy,
+      });
       if (s.state === 'ready' && this.data.scan.active) this.setData({ 'scan.active': false });
       this.pushLog('→ ' + s.state + ' ' + s.detail);
     });

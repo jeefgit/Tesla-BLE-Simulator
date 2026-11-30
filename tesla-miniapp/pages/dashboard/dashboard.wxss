@@ -139,6 +139,8 @@
 }
 
 .conn-btn {
+  display: flex;
+  align-items: center;
   margin-right: 18rpx;
   padding: 8rpx 14rpx;
   border: 1rpx solid rgba(195, 211, 235, 0.16);
@@ -147,6 +149,32 @@
   font-size: 12rpx;
   letter-spacing: 1rpx;
   line-height: 1;
+  transition: transform 0.12s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.conn-btn:active {
+  transform: scale(0.94);
+}
+
+.conn-btn.busy {
+  color: #9FE9C0;
+  border-color: rgba(67, 217, 245, 0.40);
+  box-shadow: 0 0 12rpx rgba(67, 217, 245, 0.18);
+}
+
+.conn-spinner {
+  width: 14rpx;
+  height: 14rpx;
+  margin-right: 8rpx;
+  border: 2rpx solid rgba(195, 211, 235, 0.22);
+  border-top-color: #43D9F5;
+  border-radius: 50%;
+  animation: conn-spin 0.7s linear infinite;
+}
+
+@keyframes conn-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
 }
 
 .clock {

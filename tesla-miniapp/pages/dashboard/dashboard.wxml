@@ -32,7 +32,10 @@
     </view>
 
     <view class="topbar-right">
-      <view class="conn-btn" bindtap="tapConnection">{{model && model.ready ? '断开' : '连接'}}</view>
+      <view class="conn-btn {{connecting ? 'busy' : ''}}" bindtap="tapConnection">
+        <view class="conn-spinner" wx:if="{{connecting}}"></view>
+        <text class="conn-text">{{model && model.ready ? '断开' : (connecting ? '连接中' : '连接')}}</text>
+      </view>
       <text class="clock">{{clock}}</text>
     </view>
   </view>
