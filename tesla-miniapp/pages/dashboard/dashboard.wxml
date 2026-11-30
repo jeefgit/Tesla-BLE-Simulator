@@ -114,7 +114,7 @@
 
     <!-- 右：电量/续航 -->
     <view class="right-panel">
-      <view class="range-block">
+      <view class="range-block lv-{{model ? model.charge.socLevel : 'none'}} {{model && model.charge.charging ? 'is-charging' : ''}}">
         <view class="range-head">
           <text class="panel-cap">电量</text>
           <view class="range-head-right">
@@ -122,12 +122,25 @@
             <text class="soc-value">{{model ? model.charge.socText : '--'}}<text class="soc-unit">%</text></text>
           </view>
         </view>
-        <view class="battery-track">
-          <view class="battery-fill" style="{{model ? model.charge.socBarStyle : 'width: 0%'}}"></view>
+
+        <!-- 电池胶囊：填充随电量分档变色，充电时带流光 -->
+        <view class="battery">
+          <view class="battery-shell">
+            <view class="battery-fill" style="{{model ? model.charge.socBarStyle : 'width: 0%'}}">
+              <view class="battery-shine"></view>
+            </view>
+            <view class="battery-grid"></view>
+          </view>
+          <view class="battery-cap"></view>
         </view>
+
+        <!-- 续航读数：放大强调，单位弱化 -->
         <view class="range-foot">
-          <text class="range-label">预估可行驶</text>
-          <text class="range-value">{{model ? model.charge.rangeText : '--'}}<text class="range-unit"> km</text></text>
+          <text class="range-label">预估续航</text>
+          <view class="range-readout">
+            <text class="range-value">{{model ? model.charge.rangeText : '--'}}</text>
+            <text class="range-unit">km</text>
+          </view>
         </view>
       </view>
     </view>

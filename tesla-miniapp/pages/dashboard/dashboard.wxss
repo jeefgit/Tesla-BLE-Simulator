@@ -742,6 +742,10 @@
 .lock-icon.unlocked { color: #FFA033; }
 .lock-icon.unknown { color: #4E5662; }
 
+.range-block {
+  width: 100%;
+}
+
 .range-head {
   display: flex;
   align-items: baseline;
@@ -758,6 +762,12 @@
   color: #6EDB9A;
   font-size: 11rpx;
   letter-spacing: 1rpx;
+  animation: charge-breathe 2s ease-in-out infinite;
+}
+
+@keyframes charge-breathe {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
 }
 
 .soc-value {
@@ -773,44 +783,133 @@
   font-size: 12rpx;
 }
 
-.battery-track {
-  height: 6rpx;
-  margin-top: 11rpx;
-  border-radius: 999rpx;
-  background: #22262C;
+/* ── 电池胶囊 ─────────────────────────────────────────────────── */
+.battery {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.battery-shell {
+  position: relative;
+  flex: 1;
+  height: 15rpx;
+  border-radius: 5rpx;
+  background: linear-gradient(180deg, #191D23, #10141A);
+  box-shadow:
+    inset 0 1rpx 4rpx rgba(0, 0, 0, 0.85),
+    0 0 0 1rpx rgba(195, 211, 235, 0.07);
   overflow: hidden;
 }
 
 .battery-fill {
+  position: relative;
   height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #85D9A4, #49BC7D);
-  box-shadow: 0 0 10rpx rgba(91, 220, 147, 0.30);
-  transition: width 0.4s ease;
+  border-radius: 4rpx;
+  overflow: hidden;
+  background: linear-gradient(90deg, #49BC7D, #8BE5AC);
+  box-shadow: 0 0 12rpx rgba(91, 220, 147, 0.32);
+  transition: width 0.45s ease, background 0.35s ease, box-shadow 0.35s ease;
 }
 
+/* 电量分档配色：>=50% 绿，20%~49% 琥珀，<20% 红 */
+.lv-mid .battery-fill {
+  background: linear-gradient(90deg, #D99A2B, #FFD46E);
+  box-shadow: 0 0 12rpx rgba(235, 178, 66, 0.32);
+}
+
+.lv-low .battery-fill {
+  background: linear-gradient(90deg, #D94B2B, #FF8A5B);
+  box-shadow: 0 0 12rpx rgba(255, 90, 57, 0.35);
+}
+
+.lv-none .battery-fill {
+  background: #3A4048;
+  box-shadow: none;
+}
+
+/* 四分之一刻度线：叠在填充之上，保留电池分段感 */
+.battery-grid {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: repeating-linear-gradient(90deg,
+    rgba(4, 7, 11, 0.5) 0,
+    rgba(4, 7, 11, 0.5) 1rpx,
+    transparent 1rpx,
+    transparent 25%);
+}
+
+/* 充电时的横向流光 */
+.battery-shine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  opacity: 0;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+}
+
+.is-charging .battery-shine {
+  opacity: 0.9;
+  animation: battery-sheen 2.2s linear infinite;
+}
+
+@keyframes battery-sheen {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+/* 电池正极凸点 */
+.battery-cap {
+  flex: 0 0 auto;
+  width: 3rpx;
+  height: 7rpx;
+  margin-left: 2rpx;
+  border-radius: 0 2rpx 2rpx 0;
+  background: rgba(195, 211, 235, 0.25);
+}
+
+/* ── 续航读数 ─────────────────────────────────────────────────── */
 .range-foot {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-top: 9rpx;
+  margin-top: 12rpx;
 }
 
 .range-label {
   color: #6E7683;
   font-size: 12rpx;
+  letter-spacing: 1rpx;
+}
+
+.range-readout {
+  display: flex;
+  align-items: baseline;
 }
 
 .range-value {
-  color: #E8EDF4;
-  font-size: 18rpx;
-  font-weight: 400;
+  color: #EAF0F8;
+  font-size: 30rpx;
+  font-weight: 300;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 18rpx rgba(120, 190, 235, 0.18);
 }
 
 .range-unit {
+  margin-left: 3rpx;
   color: #7C8593;
   font-size: 12rpx;
+}
+
+.lv-low .range-value {
+  color: #FF9A78;
+  text-shadow: 0 0 18rpx rgba(255, 110, 70, 0.25);
 }
 
 /* ── 调试日志 ───────────────────────────────────────────────────── */

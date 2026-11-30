@@ -172,6 +172,10 @@ function build(vs) {
     charging: ready && fresh.charge ? snap.charging === true : false,
   };
   model.charge.socBarStyle = 'width: ' + (model.charge.socVal || 0) + '%';
+  // 电量分档：用于电池条配色与续航读数告警色
+  model.charge.socLevel = model.charge.socVal === null || model.charge.socVal === undefined
+    ? 'none'
+    : (model.charge.socVal < 20 ? 'low' : (model.charge.socVal < 50 ? 'mid' : 'high'));
 
   // 门状态（任一打开时叠加显示）
   const doorsFresh = ready && fresh.doors;
