@@ -171,7 +171,6 @@ function drawLink(ctx, W, H, m, tick) {
   }[m.linkState] || m.linkState;
   text(ctx, stateText, cx, cy, 40 * u, T.TEXT, { bold: true });
   text(ctx, m.linkDetail || '', cx, cy + R + 40 * u, 22 * u, T.DIM);
-  text(ctx, '特斯拉 BLE 仪表盘', cx, H * 0.10, 22 * u, T.FAINT, { bold: true });
   text(ctx, '握手成功前不展示任何业务数据', cx, H * 0.88, 18 * u, T.FAINT);
 }
 

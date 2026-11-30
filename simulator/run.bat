@@ -51,7 +51,7 @@ cd /d "%~dp0"
 ::      "🔑 轻点钥匙卡（批准）" button in the "配钥授权" banner row)
 ::   3) Or start sim_server.py manually with --pair-auto for unattended approval
 :: See docs/PAIRING.md for the full protocol walkthrough.
-set "CLIENT_PUB=04a08eb177e0b2ee9a5d12905908929bfb5cac29dcd4e4d79a350d7a9fda5e5567873770e3083a0fc550c50cd6105d704856c91e2ecc12781b942af11350ed4e83"
+set "CLIENT_PUB=04b2b6bc68c2da0665ce656815594996c62394edd8bea905fe781a754fe6a845a714330902f225e9269d466e05b349981fda9d85cc23c6fb444aa73b629105dc6e"
 
 py sim_server.py --client-pub %CLIENT_PUB%
 

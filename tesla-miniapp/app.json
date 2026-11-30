@@ -3,7 +3,7 @@
     "pages/dashboard/dashboard"
   ],
   "window": {
-    "navigationBarTitleText": "特斯拉仪表盘",
+    "navigationBarTitleText": "",
     "navigationBarBackgroundColor": "#0B0D0F",
     "navigationBarTextStyle": "white",
     "pageOrientation": "landscape",

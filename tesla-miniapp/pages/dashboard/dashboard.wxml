@@ -221,7 +221,7 @@
         <view class="wx-modal-body">{{pair.sub}}</view>
         <view class="wx-modal-count" wx:if="{{pair.phase === 'waiting'}}">{{pair.countdown}}s</view>
         <view class="wx-modal-progress" wx:if="{{pair.sends > 0}}">请求 {{pair.sends}}/{{pair.maxSends}}</view>
-        <view class="wx-modal-hint">模拟器验证：车端弹窗出现后轻点钥匙卡</view>
+        <view class="wx-modal-hint">请在车辆中控台轻点钥匙卡确认</view>
       </view>
     </view>
   </view>

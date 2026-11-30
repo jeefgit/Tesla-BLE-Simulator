@@ -1246,7 +1246,7 @@ class TeslaSimulatorGUI:
             dlg.transient(self.root)
 
             self.root.update_idletasks()
-            width, height = 480, 250
+            width, height = 360, 180
             x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
             y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 3)
             dlg.geometry(f"{width}x{height}+{x}+{y}")
@@ -1257,7 +1257,7 @@ class TeslaSimulatorGUI:
             tk.Label(
                 body,
                 text="车辆请求登记新钥匙",
-                font=("Segoe UI", 14, "bold"),
+                font=("Segoe UI", 11, "bold"),
                 fg=self.COLOR_RED,
                 bg=self.BG_CARD,
             ).pack(anchor="w")
@@ -1268,20 +1268,20 @@ class TeslaSimulatorGUI:
                 font=("Consolas", 10),
                 fg=self.FG_TEXT,
                 bg=self.BG_CARD,
-                wraplength=440,
+                wraplength=320,
                 justify="left",
-            ).pack(anchor="w", pady=(8, 4))
+            ).pack(anchor="w", pady=(6, 4))
 
             tk.Label(
                 body,
                 text="请在车辆中控台轻点 NFC 钥匙卡；也可以点击下方按钮模拟刷卡。\n"
                      "授权成功后该公钥会写入车端白名单，ESP32 会自动重新握手。",
-                font=("Segoe UI", 9),
+                font=("Segoe UI", 8),
                 fg=self.FG_MUTED,
                 bg=self.BG_CARD,
-                wraplength=440,
+                wraplength=320,
                 justify="left",
-            ).pack(anchor="w", pady=(0, 8))
+            ).pack(anchor="w", pady=(0, 6))
 
             btns = tk.Frame(body, bg=self.BG_CARD)
             btns.pack(fill="x", side="bottom", pady=(6, 0))
@@ -1289,15 +1289,15 @@ class TeslaSimulatorGUI:
             self._pair_btn_approve = tk.Button(
                 btns,
                 text="🔑 轻点钥匙卡（批准）",
-                font=("Segoe UI", 10, "bold"),
+                font=("Segoe UI", 9, "bold"),
                 bg=self.COLOR_GREEN,
                 fg=self.FG_TEXT,
                 activebackground=self.COLOR_GREEN,
                 activeforeground=self.FG_TEXT,
                 bd=0,
                 relief="flat",
-                padx=12,
-                pady=6,
+                padx=8,
+                pady=4,
                 command=self._pair_dialog_approve,
             )
             self._pair_btn_approve.pack(side="left", expand=True, fill="x", padx=(0, 6))
@@ -1305,15 +1305,15 @@ class TeslaSimulatorGUI:
             self._pair_btn_reject = tk.Button(
                 btns,
                 text="拒绝",
-                font=("Segoe UI", 10, "bold"),
+                font=("Segoe UI", 9, "bold"),
                 bg=self.BG_BTN,
                 fg=self.FG_TEXT,
                 activebackground=self.BG_BTN_HOVER,
                 activeforeground=self.FG_TEXT,
                 bd=0,
                 relief="flat",
-                padx=12,
-                pady=6,
+                padx=8,
+                pady=4,
                 command=self._pair_dialog_reject,
             )
             self._pair_btn_reject.pack(side="left", expand=True, fill="x")
@@ -2268,7 +2268,7 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
             logger=lambda m: log_queue.put(m),
             allowed_client_public=allowed_client_pub,
             pair_auto=getattr(args, "pair_auto", False),
-            pair_timeout_s=getattr(args, "pair_timeout", 300.0),
+            pair_timeout_s=getattr(args, "pair_timeout", 30.0),
         )
         crypto_server.response_encryption_enabled = state.is_response_encryption()
         log_queue.put("[+] 特斯拉加密协议栈已就绪 (ECDH P-256 / AES-128-GCM / HMAC-SHA256)")
@@ -2662,8 +2662,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--pair-timeout",
         type=float,
-        default=300.0,
-        help="等待 NFC 刷卡的超时秒数（超时回 TIMED_OUT_WAITING_FOR_TAP），默认 300",
+        default=30.0,
+        help="等待 NFC 刷卡的超时秒数（超时回 TIMED_OUT_WAITING_FOR_TAP），默认 30",
     )
     args = parser.parse_args()
     

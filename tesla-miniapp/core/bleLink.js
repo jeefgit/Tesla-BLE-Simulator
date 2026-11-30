@@ -69,6 +69,10 @@ class BleLink {
     this._txFrames = 0;
     this._scanCancel = null;
     this._manualDeviceId = null; // 用户手动选择的设备，断线重连时优先直连
+    this._lastRxAt = 0;          // 最近一次收到 notify 字节的时间戳
+    this._rxWatchdogTimer = null;
+    this._rxWatchdogIntervalMs = 2000;  // 每 2s 检查一次
+    this._rxWatchdogDeadMs = 5000;      // 5s 没收到字节 → 认定链路死了
   }
 
   on(event, cb) {
@@ -94,6 +98,37 @@ class BleLink {
     this._state = state;
     this.emit('state', { state, detail: detail || '' });
     this.emit('log', '[state] ' + state + (detail ? ' ' + detail : ''));
+    // 链路就绪期间开启接收看门狗；离开就绪态立即停掉，避免误判
+    if (state === STATE.READY) {
+      this._startRxWatchdog();
+    } else {
+      this._stopRxWatchdog();
+    }
+  }
+
+  _startRxWatchdog() {
+    this._stopRxWatchdog();
+    this._lastRxAt = Date.now();
+    this._rxWatchdogTimer = setInterval(() => {
+      if (this._state !== STATE.READY) return;
+      if (this._wantDisconnect) return;
+      const elapsed = Date.now() - this._lastRxAt;
+      if (elapsed > this._rxWatchdogDeadMs) {
+        this._log('[watchdog] ' + (elapsed / 1000).toFixed(1) + 's 未收到 notify，链路疑似断开，主动重连');
+        this._gen++;
+        this._deviceId = null;
+        this._stopRxWatchdog();
+        this._setState(STATE.RECONNECTING, '链路超时（' + (elapsed / 1000).toFixed(0) + 's 无响应）');
+        this._scheduleReconnect();
+      }
+    }, this._rxWatchdogIntervalMs);
+  }
+
+  _stopRxWatchdog() {
+    if (this._rxWatchdogTimer) {
+      clearInterval(this._rxWatchdogTimer);
+      this._rxWatchdogTimer = null;
+    }
   }
 
   _log(msg) {
@@ -140,6 +175,7 @@ class BleLink {
     const bytes = new Uint8Array(res.value);
     this._rxBytes += bytes.length;
     this._rxFrames += 1;
+    this._lastRxAt = Date.now(); // 喂狗：收到字节即视为链路活着
     this.emit('bytes', bytes);
   }
 
@@ -577,6 +613,7 @@ class BleLink {
     this._wantDisconnect = true;
     this._gen++;
     clearTimeout(this._reconnectTimer);
+    this._stopRxWatchdog();
     this._manualDeviceId = null;
     const id = this._deviceId;
     this._deviceId = null;

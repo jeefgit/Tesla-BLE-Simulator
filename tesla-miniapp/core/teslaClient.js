@@ -210,7 +210,7 @@ class TeslaClient {
         && this._noiseCount >= 3) {
         this._plainMode = true;
         this._parser.setMode(MODE_PLAIN);
-        this._log('未检测到加密端点（53B 旁路噪声），回退 plain 模式');
+        this._log('未检测到加密端点，切换到直连模式');
         this._emit({ type: 'plainFallback' });
       }
       if (this._plainMode) return;
@@ -383,7 +383,7 @@ class TeslaClient {
         this._emit({ type: 'pairing', op: OP_OK, info: 0, terminal: true, phase: 'ok' });
       } else {
         this._log('配钥被拒 opStatus=' + st.opStatus + ' info=' + st.info
-          + '（info=12/5 表示公钥未授权，检查模拟器白名单）');
+          + '（info=12/5 表示公钥未授权）');
         // 保持 notPaired，允许按轮次重试
         this._pairWaitNfc = false;
         this._emit({ type: 'pairing', op: st.opStatus, info: st.info, terminal: true,

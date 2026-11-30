@@ -385,14 +385,14 @@ Page({
         this._pairDeadline = 0;
         this.setPair({ active: true, phase: 'sending', title: '钥匙未配对',
           sub: '正在向车端发送配钥请求…', sends: 0, countdown: 0 });
-        this.pushLog('本机公钥未配对，进入配钥流程（在模拟器界面轻点钥匙卡）');
+        this.pushLog('本机公钥未配对，进入配钥流程');
         this.setData({ stateText: 'ready · 未配对' });
         break;
       case 'pairing':
         this.onPairingEvent(ev);
         break;
       case 'plainFallback':
-        this.setData({ stateText: 'ready · 旁路模式' });
+        this.setData({ stateText: 'ready · 直连模式' });
         break;
       case 'fault':
         // fault 已由客户端日志记录

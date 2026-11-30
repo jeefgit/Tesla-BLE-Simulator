@@ -82,7 +82,7 @@ class PairingManager:
         whitelist: Whitelist,
         logger=None,
         auto_approve: bool = False,
-        timeout_s: float = 300.0,
+        timeout_s: float = 30.0,
     ):
         self.whitelist = whitelist
         self.log = logger or (lambda msg: None)
