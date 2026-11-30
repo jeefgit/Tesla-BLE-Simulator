@@ -80,24 +80,6 @@ function buildSpeedArcStyle(speedVal) {
   return 'background: ' + parts.join(', ');
 }
 
-// 速度环刻度：15 条短线（0-140 km/h 每 10 一条）
-// 从 9 点钟 (180°) → 3 点钟 (360°)，180° 半圆
-function buildSpeedTicks() {
-  const ticks = [];
-  const count = 15;
-  const startDeg = SPEED_ARC_FROM;  // 180° = 9 点钟
-  const spanDeg = ARC_SPAN;         // 180° 半圆
-  for (let i = 0; i < count; i++) {
-    const angle = startDeg + (i * spanDeg) / (count - 1);
-    const rotate = angle - 90;
-    ticks.push({
-      idx: i,
-      style: 'transform: rotate(' + rotate.toFixed(2) + 'deg);',
-    });
-  }
-  return ticks;
-}
-
 // 门序：0=左前 1=右前 2=左后 3=右后 4=前备箱 5=后备箱
 const DOOR_NAMES = ['FL', 'FR', 'RL', 'RR', 'FRUNK', 'TRUNK'];
 
@@ -145,7 +127,6 @@ function build(vs) {
   model.drive.powerOutStyle = 'width: ' + (model.drive.powerDir === 'out' ? model.drive.powerPct : 0) + '%';
   model.drive.powerRegenStyle = 'width: ' + (model.drive.powerDir === 'regen' ? model.drive.powerPct : 0) + '%';
   model.drive.speedArcStyle = buildSpeedArcStyle(model.drive.speedVal);
-  model.drive.speedTicks = buildSpeedTicks();
 
   // 充电页
   model.charge = {

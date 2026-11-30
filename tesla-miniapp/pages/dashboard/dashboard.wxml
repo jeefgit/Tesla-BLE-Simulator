@@ -72,10 +72,6 @@
         <view class="speed-arc-bg"></view>
         <!-- 当前速度进度弧（动态，JS 生成 conic-gradient） -->
         <view class="speed-arc-bar" style="{{model ? model.drive.speedArcStyle : ''}}"></view>
-        <!-- 刻度短线（14 大格 + 起终点，用绝对定位逐个画） -->
-        <view class="speed-ticks">
-          <view class="tick" wx:for="{{model ? model.drive.speedTicks : []}}" wx:key="idx" style="{{item.style}}"></view>
-        </view>
         <!-- 中心遮罩 + 数字 -->
         <view class="speed-inner">
           <view class="speed-wrap">
