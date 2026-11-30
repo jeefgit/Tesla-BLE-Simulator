@@ -551,17 +551,17 @@
 
 .stats-text {
   color: #43D9F5;
-  font-size: 13rpx;
+  font-size: 11rpx;
 }
 
 .logs-close {
   color: #5F6773;
-  font-size: 13rpx;
+  font-size: 11rpx;
 }
 
 .log-line {
   color: #9AA3B0;
-  font-size: 13rpx;
+  font-size: 11rpx;
   line-height: 1.55;
   word-break: break-all;
 }
