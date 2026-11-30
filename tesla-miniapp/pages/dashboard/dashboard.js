@@ -9,6 +9,7 @@ const uiModel = require('../../core/uiModel');
 
 const REDRAW_MS = 250;
 const MAX_LOG = 40;
+const DOUBLE_TAP_MS = 300;
 
 function loadPrivKeyHex() {
   try {
@@ -289,6 +290,17 @@ Page({
 
   toggleDebug() {
     this.setData({ showDebug: !this.data.showDebug });
+  },
+
+  // 发布版隐藏日志入口：双击小汽车切换日志面板
+  tapCar() {
+    const now = Date.now();
+    if (now - (this._lastCarTap || 0) <= DOUBLE_TAP_MS) {
+      this._lastCarTap = 0;
+      this.toggleDebug();
+    } else {
+      this._lastCarTap = now;
+    }
   },
 
   pushLog(line) {

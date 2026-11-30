@@ -110,13 +110,6 @@
   align-items: baseline;
 }
 
-.debug-toggle {
-  margin-right: 18rpx;
-  color: #5F6773;
-  font-size: 14rpx;
-  letter-spacing: 1rpx;
-}
-
 .clock {
   color: #F2F4F8;
   font-size: 26rpx;

@@ -12,5 +12,6 @@
     "backgroundColorBottom": "#0B0D0F"
   },
   "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
   "sitemapLocation": "sitemap.json"
 }

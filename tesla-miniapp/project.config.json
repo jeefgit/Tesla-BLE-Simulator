@@ -1,6 +1,6 @@
 {
   "compileType": "miniprogram",
-  "appid": "wxec97b70a3ec1d29c",
+  "appid": "wxfe3e749a969f2a07",
   "projectname": "tesla-miniapp",
   "libVersion": "latest",
   "setting": {
@@ -20,6 +20,7 @@
     "packNpmRelationList": [],
     "minifyWXSS": true,
     "minifyWXML": true,
+    "ignoreUploadUnusedFiles": true,
     "localPlugins": false,
     "disableUseStrict": false,
     "useCompilerPlugins": false,
@@ -32,7 +33,29 @@
   },
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "scripts"
+      },
+      {
+        "type": "file",
+        "value": "design-preview.html"
+      },
+      {
+        "type": "suffix",
+        "value": ".md"
+      },
+      {
+        "type": "file",
+        "value": "config/secret.example.js"
+      },
+      {
+        "type": "file",
+        "value": ".gitignore"
+      }
+    ],
     "include": []
-  }
+  },
+  "isGameTourist": false
 }

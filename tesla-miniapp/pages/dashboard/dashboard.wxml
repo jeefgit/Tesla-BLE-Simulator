@@ -19,7 +19,6 @@
     </view>
 
     <view class="topbar-right">
-      <text class="debug-toggle" bindtap="toggleDebug">{{showDebug ? '收起日志' : '日志'}}</text>
       <text class="clock">{{clock}}</text>
     </view>
   </view>
@@ -29,7 +28,7 @@
     <view class="left-panel">
       <view class="car-stage">
         <view class="car-halo"></view>
-        <image class="car-image" src="../../assets/car-top.png" mode="aspectFit"></image>
+        <image class="car-image" src="../../assets/car-top.png" mode="aspectFit" bindtap="tapCar"></image>
         <view class="car-floor"></view>
         <block wx:if="{{model && model.tpms.values[0].text !== '--'}}">
           <view class="tire-val fl {{model.tpms.values[0].low ? 'low' : ''}}">
