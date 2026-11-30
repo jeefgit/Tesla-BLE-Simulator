@@ -46,6 +46,19 @@
         <view class="car-halo"></view>
         <image class="car-image" src="../../assets/car-top.png" mode="aspectFit" bindtap="tapCar"></image>
         <view class="car-floor"></view>
+        <!-- D 档行驶氛围：车身两侧的速度流线 -->
+        <block wx:if="{{model && model.drive.gearText === 'D'}}">
+          <view class="drive-lines left">
+            <view class="line l1"></view>
+            <view class="line l2"></view>
+            <view class="line l3"></view>
+          </view>
+          <view class="drive-lines right">
+            <view class="line l1"></view>
+            <view class="line l2"></view>
+            <view class="line l3"></view>
+          </view>
+        </block>
         <!-- 车门/前备箱/后备箱开启告警：在车辆对应位置高亮闪烁 -->
         <block wx:if="{{model && model.doors.anyOpen}}">
           <view class="door-mark side fl" wx:if="{{model.doors.doors[0].open}}"></view>

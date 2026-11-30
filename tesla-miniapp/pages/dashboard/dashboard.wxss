@@ -302,6 +302,72 @@
   color: #FF777B;
 }
 
+/* ── D 档行驶氛围：车身两侧向下流动的速度线（左右不对称） ───────── */
+.drive-lines {
+  position: absolute;
+  z-index: 1;
+  top: 14%;
+  width: 5%;
+  height: 68%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.drive-lines.left { left: 11.5%; }
+.drive-lines.right { right: 11.5%; }
+
+.drive-lines .line {
+  position: absolute;
+  top: -40%;
+  width: 3rpx;
+  height: 38%;
+  border-radius: 999rpx;
+  background: linear-gradient(
+    180deg,
+    rgba(151, 221, 246, 0) 0%,
+    rgba(151, 221, 246, 0.90) 45%,
+    rgba(151, 221, 246, 0) 100%
+  );
+  animation: drive-line 1.15s linear infinite;
+}
+
+/* 左侧：位置与节奏错落 */
+.drive-lines.left .l1 {
+  left: 0;
+}
+.drive-lines.left .l2 {
+  left: 45%;
+  animation-duration: 0.95s;
+  animation-delay: 0.30s;
+}
+.drive-lines.left .l3 {
+  left: 90%;
+  animation-delay: 0.62s;
+}
+
+/* 右侧：出线顺序与左侧错开 */
+.drive-lines.right .l1 {
+  left: 5%;
+  animation-delay: 0.16s;
+}
+.drive-lines.right .l2 {
+  left: 55%;
+  animation-duration: 1.32s;
+  animation-delay: 0.48s;
+}
+.drive-lines.right .l3 {
+  left: 92%;
+  animation-duration: 0.86s;
+  animation-delay: 0.74s;
+}
+
+@keyframes drive-line {
+  0%   { top: -40%; opacity: 0; }
+  15%  { opacity: 1; }
+  78%  { opacity: 1; }
+  100% { top: 105%; opacity: 0; }
+}
+
 /* ── 车门/前后备箱开启告警：车辆俯视图对应位置高亮 ─────────────── */
 .door-mark {
   position: absolute;
