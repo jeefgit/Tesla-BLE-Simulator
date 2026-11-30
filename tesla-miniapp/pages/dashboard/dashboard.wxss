@@ -306,13 +306,65 @@
     radial-gradient(circle at 50% 50%, #020306 55%, #06090E 100%);
 }
 
+.speed-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 140rpx;
+  height: 48rpx;
+  overflow: hidden;
+}
+
 .speed {
+  position: absolute;
   color: #FFFFFF;
   font-size: 48rpx;
   font-weight: 300;
   line-height: 1;
   letter-spacing: -2rpx;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /* 默认静止状态：无过渡 */
+  transform: translateY(0);
+  opacity: 1;
+  transition: none;
+}
+
+/* 过渡开启 — ease-out-expo：先快后慢，最有物理感 */
+.speed-with-transition {
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── 起始位置（off-screen，动画前预置） ── */
+/* 加速：新值从下方来 → coming 初始在下方 */
+.speed-start-up {
+  transform: translateY(110%);
+  opacity: 0;
+}
+/* 减速：新值从上方来 → coming 初始在上方 */
+.speed-start-down {
+  transform: translateY(-110%);
+  opacity: 0;
+}
+
+/* ── 目标位置 ── */
+/* main 层离开（速度上升时向上飘走） */
+.speed-leave-up {
+  transform: translateY(-110%);
+  opacity: 0;
+}
+/* main 层离开（速度下降时向下掉走） */
+.speed-leave-down {
+  transform: translateY(110%);
+  opacity: 0;
+}
+/* coming 层最终在中心 */
+.speed-center {
+  transform: translateY(0);
+  opacity: 1;
 }
 
 .unit {

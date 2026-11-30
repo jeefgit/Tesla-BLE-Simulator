@@ -55,7 +55,10 @@
     <view class="center-panel">
       <view class="speed-ring">
         <view class="speed-inner">
-          <text class="speed">{{model ? model.drive.speedText : '--'}}</text>
+          <view class="speed-wrap">
+            <text class="speed speed-main {{model ? model.drive.speedMainClass : ''}}">{{model ? model.drive.speedText : '--'}}</text>
+            <text class="speed speed-coming {{model ? model.drive.speedComingClass : ''}}">{{model ? model.drive.speedNextText : '--'}}</text>
+          </view>
           <text class="unit">KM/H</text>
           <view class="gear">{{model && model.drive.gearText !== '--' ? model.drive.gearText : 'P'}}</view>
         </view>

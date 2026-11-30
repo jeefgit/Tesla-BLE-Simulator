@@ -99,7 +99,8 @@ Page({
   onUnload() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
-    if (this._speedTweenTimer) clearTimeout(this._speedTweenTimer);
+    clearTimeout(this._speedNextTimer);
+    clearTimeout(this._speedCommitTimer);
     this._scanSeq = (this._scanSeq || 0) + 1;
     this._link.stopScanNow();
     this._client.stop();
@@ -126,52 +127,103 @@ Page({
     this.updatePairCountdown();
   },
 
-  // ── 速度过渡动画 ──────────────────────────────────────────────────
+  // ── 速度过渡动画（两帧触发 + CSS transition） ──────────────────
+  // 流程：idle → prepare（coming 预置到 off-screen）→ animate（开启
+  // transition，切到目标位置）→ 300ms 后 commit → idle
+  // 这样 CSS transition 在 prepare→animate 之间检测到属性变化，
+  // 由 GPU 硬件加速执行 transform + opacity 插值，丝滑度远胜
+  // 高频 setData 方案。
   _tweenSpeed(model) {
     if (!model || !model.drive) return;
     const target = model.drive.speedVal;
 
-    // 无有效速度数据（未连接/未握手），不做过渡
+    // 无有效速度 → 重置到 idle，两层都是 '--'
     if (target === null || target === undefined) {
-      this._speedAnim = null;
+      this._speedState = null;
+      model.drive.speedText = '--';
+      model.drive.speedNextText = '--';
+      model.drive.speedMainClass = 'speed-center';
+      model.drive.speedComingClass = 'speed-center';
       return;
     }
 
-    // 首次：直接展示，不做动画
-    if (this._speedAnim === null || this._speedAnim === undefined) {
-      this._speedAnim = { from: target, to: target, startAt: Date.now() };
+    const targetInt = Math.round(target);
+
+    // 首次：初始化状态
+    if (!this._speedState) {
+      this._speedState = { main: targetInt, coming: targetInt, phase: 'idle' };
+      model.drive.speedText = String(targetInt);
+      model.drive.speedNextText = String(targetInt);
+      model.drive.speedMainClass = 'speed-center';
+      model.drive.speedComingClass = 'speed-center';
       return;
     }
 
-    // 目标变化 → 从当前显示位置启动新动画
-    if (this._speedAnim.to !== target) {
-      const prog = Math.min(1, (Date.now() - this._speedAnim.startAt) / SPEED_TWEEN_MS);
-      const curDisplay = this._speedAnim.from + (this._speedAnim.to - this._speedAnim.from) * prog;
-      this._speedAnim = {
-        from: Math.round(curDisplay),
-        to: target,
-        startAt: Date.now(),
-      };
+    const st = this._speedState;
+
+    // 动画进行中：继续当前阶段
+    if (st.phase === 'prepare') {
+      // 保持 prepare 帧的 class
+      const dir = st.dir;
+      model.drive.speedText = String(st.main);
+      model.drive.speedNextText = String(st.coming);
+      model.drive.speedMainClass = 'speed-center';
+      model.drive.speedComingClass = dir === 'up' ? 'speed-start-up' : 'speed-start-down';
+      // 下一帧触发 animate
+      if (!this._speedNextTimer) {
+        this._speedNextTimer = setTimeout(() => {
+          this._speedNextTimer = null;
+          st.phase = 'animate';
+          // 如果期间 target 又变了，更新 coming
+          if (targetInt !== st.coming && targetInt !== st.main) {
+            st.coming = targetInt;
+            st.dir = targetInt > st.main ? 'up' : 'down';
+          }
+          const m = uiModel.build(this._vstate.get());
+          this._tweenSpeed(m);
+          this.setData({ model: m });
+          // 300ms 后 commit
+          clearTimeout(this._speedCommitTimer);
+          this._speedCommitTimer = setTimeout(() => {
+            st.main = st.coming;
+            st.phase = 'idle';
+            const fresh = uiModel.build(this._vstate.get());
+            this._tweenSpeed(fresh);
+            this.setData({ model: fresh });
+          }, SPEED_TWEEN_MS);
+        }, 0);
+      }
+      return;
     }
 
-    // 计算当前插值值
-    const elapsed = Date.now() - this._speedAnim.startAt;
-    const t = Math.min(1, elapsed / SPEED_TWEEN_MS);
-    const display = this._speedAnim.from + (this._speedAnim.to - this._speedAnim.from) * t;
-    const displayInt = Math.round(display);
-
-    model.drive.speedText = String(displayInt);
-
-    // 过渡期间用更短间隔（~16ms）调度下一次刷新，保证平滑
-    if (t < 1 && !this._speedTweenTimer) {
-      this._speedTweenTimer = setTimeout(() => {
-        this._speedTweenTimer = null;
-        // 直接再跑一轮 render 逻辑
-        const m = uiModel.build(this._vstate.get());
-        this._tweenSpeed(m);
-        this.setData({ model: m });
-      }, 16);
+    if (st.phase === 'animate') {
+      // 保持 animate 帧的 class（带 transition）
+      const dir = st.dir;
+      model.drive.speedText = String(st.main);
+      model.drive.speedNextText = String(st.coming);
+      model.drive.speedMainClass = 'speed-leave-' + dir + ' speed-with-transition';
+      model.drive.speedComingClass = 'speed-center speed-with-transition';
+      return;
     }
+
+    // idle：检测值变化
+    if (st.main === targetInt) {
+      model.drive.speedText = String(targetInt);
+      model.drive.speedNextText = String(targetInt);
+      model.drive.speedMainClass = 'speed-center';
+      model.drive.speedComingClass = 'speed-center';
+      return;
+    }
+
+    // 值变化 → 进入 prepare 阶段
+    const dir = targetInt > st.main ? 'up' : 'down';
+    st.phase = 'prepare';
+    st.coming = targetInt;
+    st.dir = dir;
+    model.drive.speedText = String(st.main);
+    model.drive.speedNextText = String(targetInt);
+    model.drive.speedMainClass = 'speed-center';
+    model.drive.speedComingClass = dir === 'up' ? 'speed-start-up' : 'speed-start-down';
   },
 
   // ── 配钥浮层 ──────────────────────────────────────────────────────
