@@ -7,7 +7,7 @@
 // - 写特征一律带响应写（BleLink.send 内部保证）
 'use strict';
 
-const { CFG } = require('../config/index');
+const { CFG, SIM_PAYLOAD_LEN } = require('../config/index');
 const { STATE } = require('./bleLink');
 const { FrameParser, MODE_PLAIN, MODE_ENCRYPTED } = require('./frameParser');
 const { VehicleState } = require('./vehicleState');
@@ -169,6 +169,24 @@ class TeslaClient {
 
   // ── 字节入口 ──────────────────────────────────────────────────────
   onBytes(bytes) {
+    if (!bytes || bytes.length === 0) return;
+
+    // 模拟器在会话建立前仍会按 20Hz 推「裸 53B SimPayload」（无长度前缀）。
+    // 这类通知必须整条识别、不能喂给长度前缀解析器，否则会把紧随其后的
+    // 握手响应字节流冲乱，表现为客户端无限重发握手、而车端每次都回握手成功。
+    // 仅在 plain 模式或会话建立前拦截，避免误伤真车恰好 53B 的加密分片。
+    if (bytes.length === SIM_PAYLOAD_LEN && !FrameParser.isSelfFramed(bytes)
+      && (this._plainMode || !this._hasSession)) {
+      if (this._plainMode) {
+        const d = decodeSimPayload(bytes);
+        if (d) this._vstate.applySimPayload(d);
+      } else {
+        // 握手成功前按噪声丢弃，计满后由 tick 回退 plain 模式
+        this._noiseCount++;
+      }
+      return;
+    }
+
     const frames = this._parser.feed(bytes);
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i];

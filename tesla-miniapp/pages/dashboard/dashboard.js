@@ -113,7 +113,24 @@ Page({
   },
 
   render() {
-    const model = uiModel.build(this._vstate.get());
+    const vs = this._vstate.get();
+    const model = uiModel.build(vs);
+
+    // 诊断日志（每 2s 推到页面内调试面板一次）
+    const now = Date.now();
+    if (!this._diagTimer || now - this._diagTimer > 2000) {
+      this._diagTimer = now;
+      const driveFresh = model.ready && vs.fresh.drive;
+      this.pushLog('[speed-diag] ready=' + model.ready
+        + ' link=' + vs.link.state
+        + ' fresh.drive=' + vs.fresh.drive
+        + ' driveFresh=' + driveFresh
+        + ' snap.speed=' + vs.snap.speedKmh
+        + ' model.speedVal=' + model.drive.speedVal
+        + ' model.speedText=' + model.drive.speedText
+        + ' powerKw=' + vs.snap.motorPowerKw
+        + ' t_drive_ts=' + (this._vstate._ts ? this._vstate._ts['drive'] : '?'));
+    }
 
     // 速度平滑过渡
     this._tweenSpeed(model);

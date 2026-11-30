@@ -36,6 +36,14 @@ class FrameParser {
     this._buf = new Uint8Array(0);
   }
 
+  // 单次通知是否自带自洽的 2B 大端长度前缀（declared + 2 == 通知长度）。
+  // 用于在字节入口区分「裸 53B SimPayload」与「加密帧/分片」。
+  static isSelfFramed(bytes) {
+    if (!bytes || bytes.length < 2) return false;
+    const declared = (bytes[0] << 8) | bytes[1];
+    return declared > 0 && declared + 2 === bytes.length;
+  }
+
   get buffered() { return this._buf.length; }
 
   // 输入一段原始字节，返回完整帧数组：[{type:'sim'|'enc', data:Uint8Array}]
