@@ -81,7 +81,7 @@
 .temp-sep {
   width: 1rpx;
   height: 16rpx;
-  margin: 0 14rpx;
+  margin: 0 22rpx;
   background: rgba(195, 211, 235, 0.16);
 }
 
@@ -101,14 +101,7 @@
 .lock-state.locked { color: #6EDB9A; }
 .lock-state.unlocked { color: #FFA033; }
 
-/* 顶栏车门告警（任一开启时显示） */
-.door-warn {
-  color: #FF453A;
-  font-size: 12rpx;
-  line-height: 1;
-  letter-spacing: 1rpx;
-  white-space: nowrap;
-}
+
 
 .mode-status {
   display: flex;
@@ -307,6 +300,44 @@
 
 .tire-val.low .tire-num {
   color: #FF777B;
+}
+
+/* ── 车门/前后备箱开启告警：车辆俯视图对应位置高亮 ─────────────── */
+.door-mark {
+  position: absolute;
+  z-index: 2;
+  border-radius: 999rpx;
+  background: #FF453A;
+  box-shadow: 0 0 10rpx 2rpx rgba(255, 69, 58, 0.70);
+  pointer-events: none;
+  animation: door-blink 1.1s ease-in-out infinite;
+}
+
+/* 侧门：沿车身两侧的竖向灯条（对齐 car-top.png 的车身左右边缘） */
+.door-mark.side {
+  width: 3rpx;
+  height: 14%;
+}
+
+.door-mark.side.fl { left: 18.5%; top: 30%; }
+.door-mark.side.rl { left: 18.5%; top: 51%; }
+.door-mark.side.fr { right: 18.5%; top: 30%; }
+.door-mark.side.rr { right: 18.5%; top: 51%; }
+
+/* 前备箱 / 后备箱：横向灯条 */
+.door-mark.cap {
+  left: 50%;
+  width: 26%;
+  height: 3rpx;
+  transform: translateX(-50%);
+}
+
+.door-mark.cap.frunk { top: 20%; }
+.door-mark.cap.trunk { bottom: 19%; }
+
+@keyframes door-blink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.30; }
 }
 
 /* 中：车速环 */

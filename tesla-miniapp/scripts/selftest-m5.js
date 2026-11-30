@@ -242,7 +242,6 @@ console.log('3. UI 模型（ETA/门/胎压/温度）');
   ok(m1.page === 'drive', '非充电状态 → drive 页');
   ok(m1.charge.etaText === '--', '未充电 → ETA 降级 --');
   ok(m1.doors.unknown === false && m1.doors.doors[0].open === true && m1.doors.anyOpen === true, '门模型 FL 开 / anyOpen');
-  ok(m1.doors.openText === '左前门', '开启门明细 openText=左前门');
 
   // 充电态：62kW + 50% → ETA 30min；页面切 charge
   vstate.applyPartial({ charging: true, chargePowerKw: 62 });
