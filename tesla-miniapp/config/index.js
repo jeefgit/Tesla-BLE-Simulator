@@ -28,8 +28,9 @@ const CFG = {
   // 数据轮询
   DRIVE_POLL_INTERVAL_MS: 300,
   AUX_POLL_INTERVAL_MS: 30000, // 辅助数据（续航/温度/胎压等）每 30s 整批重新抓取
+  AUX_STAGGER_MS: 7500, // 批次内 4 类按 7.5s 摊开（30s÷4），避免集中发送长时间阻塞 drive 轮询
   AUX_DATA_STALE_MS: 126000,
-  POLL_RESPONSE_TIMEOUT_MS: 1500,
+  POLL_RESPONSE_TIMEOUT_MS: 700,
   POLL_RESPONSE_TIMEOUT_MAX_MS: 6000, // 慢链路自适应上限（连续超时/高 RTT 时放宽）
   POLL_RETRY_MS: 500,
   // 配钥

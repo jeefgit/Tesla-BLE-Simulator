@@ -19,7 +19,7 @@ const pb = require('./pbCodec');
 const { fromHex, toHex, bytesEqual } = require('../utils/bytes');
 
 const MILES_TO_KM = 1.609344;
-const TICK_MS = 100;
+const TICK_MS = 50;
 
 // UniversalMessage.MessageFault_E（universal_message.proto）
 const FAULT_NONE = 0;
@@ -84,11 +84,13 @@ class TeslaClient {
     this._pollRttEwma = 0;
     this._pollTimeoutBackoff = 1;
     this._nextDriveAt = 0;
-    // 辅助数据批次：每 30s 一次性入队 charge/climate/closures/tire，
-    // 串行连续抓取（类别之间不再间隔一个轮询周期）
+    // 辅助数据批次：每 30s 入队 charge/climate/closures/tire，
+    // 默认按 AUX_STAGGER_MS 摊开发送，避免 4 条串行长时间阻塞 drive 轮询；
+    // 会话建立后的首轮一次性全部发出，让仪表尽快补齐全量数据。
     this._auxKinds = ['charge', 'climate', 'closures', 'tire'];
     this._auxQueue = []; // [{ kind, notBefore }]
     this._nextAuxAt = 0;
+    this._auxFirstBatch = true;
 
     this._notPaired = false;
     this._pairSends = 0;
@@ -153,6 +155,7 @@ class TeslaClient {
     this._nextDriveAt = 0;
     this._auxQueue = [];
     this._nextAuxAt = 0;
+    this._auxFirstBatch = true;
     this._notPaired = false;
     this._pairSends = 0;
     this._pairWaitNfc = false;
@@ -278,11 +281,19 @@ class TeslaClient {
   }
 
   // ── 辅助批次调度 ──────────────────────────────────────────────────
-  // 每 30s 重启一批：charge / climate / closures / tire 全部重新抓取
+  // 批次启动：首轮全部立即入队；之后按 AUX_STAGGER_MS 把 4 类摊到 30s 内
   _startAuxBatch(now) {
-    this._auxQueue = this._auxKinds.map((kind) => ({ kind: kind, notBefore: 0 }));
+    const stagger = CFG.AUX_STAGGER_MS
+      || Math.round(CFG.AUX_POLL_INTERVAL_MS / this._auxKinds.length);
+    const immediate = this._auxFirstBatch;
+    this._auxFirstBatch = false;
+    this._auxQueue = this._auxKinds.map((kind, i) => ({
+      kind: kind,
+      notBefore: immediate ? 0 : now + i * stagger,
+    }));
     this._nextAuxAt = now + CFG.AUX_POLL_INTERVAL_MS;
-    this._log('辅助批次: ' + this._auxKinds.join(' / '));
+    this._log('辅助批次: ' + this._auxKinds.join(' / ')
+      + (immediate ? '（首轮立即）' : '（每 ' + stagger + 'ms 一类）'));
   }
 
   // 取出一个已到发送时间的辅助任务；失败重排的任务按 notBefore 延后
