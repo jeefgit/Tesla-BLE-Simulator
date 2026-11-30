@@ -144,9 +144,12 @@
           <view class="battery-cap"></view>
         </view>
 
-        <!-- 续航读数：放大强调，单位弱化 -->
+        <!-- 续航读数：数字放大强调，等级联动配色 -->
         <view class="range-foot">
-          <text class="range-label">预估续航</text>
+          <view class="range-foot-left">
+            <view class="range-icon"></view>
+            <text class="range-label">预估续航</text>
+          </view>
           <view class="range-readout">
             <text class="range-value">{{model ? model.charge.rangeText : '--'}}</text>
             <text class="range-unit">km</text>

@@ -931,14 +931,47 @@
 /* ── 续航读数 ─────────────────────────────────────────────────── */
 .range-foot {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  margin-top: 12rpx;
+  margin-top: 14rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 8rpx;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
+  box-shadow:
+    inset 0 1rpx 0 rgba(255, 255, 255, 0.05),
+    inset 0 -1rpx 0 rgba(0, 0, 0, 0.4);
+}
+
+.range-foot-left {
+  display: flex;
+  align-items: center;
+}
+
+/* 里程图标：两个同心菱形路标 */
+.range-icon {
+  position: relative;
+  flex: 0 0 auto;
+  width: 14rpx;
+  height: 14rpx;
+  margin-right: 6rpx;
+  background: currentColor;
+  color: #5F7C96;
+  transform: rotate(45deg);
+  border-radius: 2rpx;
+  opacity: 0.85;
+}
+
+.range-icon::after {
+  content: '';
+  position: absolute;
+  inset: 3rpx;
+  background: #05070B;
+  border-radius: 1rpx;
 }
 
 .range-label {
   color: #6E7683;
-  font-size: 12rpx;
+  font-size: 11rpx;
   letter-spacing: 1rpx;
 }
 
@@ -949,22 +982,62 @@
 
 .range-value {
   color: #EAF0F8;
-  font-size: 30rpx;
-  font-weight: 300;
-  line-height: 1.1;
+  font-size: 40rpx;
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: 2rpx;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 18rpx rgba(120, 190, 235, 0.18);
+  background: linear-gradient(180deg, #FFFFFF 0%, #B8D4E8 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: drop-shadow(0 0 12rpx rgba(120, 190, 235, 0.15));
 }
 
 .range-unit {
-  margin-left: 3rpx;
-  color: #7C8593;
-  font-size: 12rpx;
+  margin-left: 4rpx;
+  color: #6F7C8B;
+  font-size: 13rpx;
+  font-weight: 400;
+  letter-spacing: 1rpx;
 }
 
+/* 电量等级联动续航数字配色 */
+.lv-mid .range-icon { color: #C49A4E; }
+.lv-mid .range-value {
+  background: linear-gradient(180deg, #FFE9B0 0%, #D99A2B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: drop-shadow(0 0 14rpx rgba(235, 178, 66, 0.2));
+}
+
+.lv-low .range-icon { color: #E06B50; animation: icon-pulse 1.6s ease-in-out infinite; }
 .lv-low .range-value {
-  color: #FF9A78;
-  text-shadow: 0 0 18rpx rgba(255, 110, 70, 0.25);
+  background: linear-gradient(180deg, #FFC6A8 0%, #D94B2B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: drop-shadow(0 0 18rpx rgba(255, 110, 70, 0.28));
+  animation: range-low-breathe 2.2s ease-in-out infinite;
+}
+
+.lv-none .range-value {
+  background: #4A5360;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: none;
+}
+
+@keyframes range-low-breathe {
+  0%, 100% { filter: drop-shadow(0 0 14rpx rgba(255, 110, 70, 0.22)); }
+  50%      { filter: drop-shadow(0 0 26rpx rgba(255, 110, 70, 0.4)); }
+}
+
+@keyframes icon-pulse {
+  0%, 100% { opacity: 0.85; }
+  50%      { opacity: 0.4; }
 }
 
 /* ── 调试日志 ───────────────────────────────────────────────────── */
