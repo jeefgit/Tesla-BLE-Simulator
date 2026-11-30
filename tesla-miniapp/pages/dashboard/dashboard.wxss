@@ -330,10 +330,12 @@
   border-radius: 50%;
 }
 
-/* ── 速度环：纯 DOM 叠加（无 mask，兼容微信小程序） ── */
+/* ── 速度/功率双环（用户角度：12点钟=0°,顺时针 → CSS:水平右=0°,顺时针）
+   速度  CSS 225°→0° (跨360°)  跨度 135°  0-140 km/h  绿→黄→红
+   功率正 CSS 45°→90°          跨度 45°   0-100 kW    橙 #FF6B35
+   功率负 CSS 90°→135°         跨度 45°   0-80 kW     青 #3EC7C5 */
 
-/* 底轨三段颜色（完整 0-140 半圆）
-   from 180°（9 点钟）→ 360°（3 点钟），底部 180° 天然透明 */
+/* 速度底轨：225°→0°（CSS 225→360→0）= 左上 → 正上 → 水平右 */
 .speed-arc-bg {
   position: absolute;
   top: 2%;
@@ -344,21 +346,62 @@
   pointer-events: none;
   background:
     conic-gradient(
-      from 180deg at 50% 50%,
+      from 225deg at 50% 50%,
       transparent 0deg,
       rgba(73, 188, 125, 0.15) 0deg,
-      rgba(73, 188, 125, 0.15) 77.14deg,
-      rgba(229, 179, 61, 0.15) 77.14deg,
-      rgba(229, 179, 61, 0.15) 115.71deg,
-      rgba(255, 69, 58, 0.15) 115.71deg,
-      rgba(255, 69, 58, 0.15) 180deg,
-      transparent 180deg,
+      rgba(73, 188, 125, 0.15) 57.86deg,
+      rgba(229, 179, 61, 0.15) 57.86deg,
+      rgba(229, 179, 61, 0.15) 86.79deg,
+      rgba(255, 69, 58, 0.15) 86.79deg,
+      rgba(255, 69, 58, 0.15) 135deg,
+      transparent 135deg,
       transparent 360deg
     );
 }
 
-/* 当前速度进度弧（动态，JS 内联 conic-gradient） */
+/* 功率底轨：正 45°→90° + 负 90°→135°，灰色浅底 */
+.power-arc-bg {
+  position: absolute;
+  top: 2%;
+  left: 2%;
+  width: 96%;
+  height: 96%;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    /* 功率正底轨 CSS 45°→90° */
+    conic-gradient(
+      from 45deg at 50% 50%,
+      transparent 0deg,
+      rgba(255, 107, 53, 0.12) 0deg,
+      rgba(255, 107, 53, 0.12) 45deg,
+      transparent 45deg,
+      transparent 360deg
+    ),
+    /* 功率负底轨 CSS 90°→135° */
+    conic-gradient(
+      from 90deg at 50% 50%,
+      transparent 0deg,
+      rgba(62, 199, 197, 0.12) 0deg,
+      rgba(62, 199, 197, 0.12) 45deg,
+      transparent 45deg,
+      transparent 360deg
+    );
+}
+
+/* 速度进度弧（动态） */
 .speed-arc-bar {
+  position: absolute;
+  top: 2%;
+  left: 2%;
+  width: 96%;
+  height: 96%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* 功率进度弧（动态） */
+.power-arc-bar {
   position: absolute;
   top: 2%;
   left: 2%;

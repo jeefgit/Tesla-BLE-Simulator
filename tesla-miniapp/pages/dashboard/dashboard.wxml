@@ -68,10 +68,14 @@
     <!-- 中：车速环 -->
     <view class="center-panel">
       <view class="speed-ring">
-        <!-- 底轨：三段颜色 0-140（静态） -->
+        <!-- 底轨：速度段 180°→270°（静态） -->
         <view class="speed-arc-bg"></view>
+        <!-- 底轨：功率段 270°→360°（静态，灰） -->
+        <view class="power-arc-bg"></view>
         <!-- 当前速度进度弧（动态，JS 生成 conic-gradient） -->
         <view class="speed-arc-bar" style="{{model ? model.drive.speedArcStyle : ''}}"></view>
+        <!-- 当前功率进度弧（动态，JS 生成 conic-gradient） -->
+        <view class="power-arc-bar" style="{{model ? model.drive.powerArcStyle : ''}}"></view>
         <!-- 中心遮罩 + 数字 -->
         <view class="speed-inner">
           <view class="speed-wrap">

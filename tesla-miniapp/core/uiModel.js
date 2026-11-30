@@ -33,31 +33,41 @@ function chargeEtaText(snap, fresh) {
   return mins + 'min';
 }
 
-// 速度环进度条颜色分段映射
-// 最大 140 km/h → 180° 半圆（9 点钟到 3 点钟，底部平）
-// 分段：0-60 绿 / 60-90 黄 / 90-140 红
-const MAX_SPEED = 140;
-const ARC_SPAN = 180;
-const SEG_GREEN_MAX = 60;   // 绿→黄 分界
-const SEG_YELLOW_MAX = 90;  // 黄→红 分界
+// ═══════════════════════════════════════════════════════════
+// 角度说明：用户角度为汽车仪表定义（12点钟=0°，顺时针）
+// 转换 CSS conic-gradient (水平右=0°,顺时针)： css = (user - 90 + 360) % 360
+// ───────────────────────────────────────────────────────────
+// 速度：用户 315°(10:30/左上) → 90°(3:00/水平右)  =  CSS 225° → 0°  跨度 135°
+// 功率正：用户 135°(4:30/右下) → 180°(6:00/正下)  =  CSS 45° → 90°   跨度 45°
+// 功率负：用户 180°(6:00/正下) → 225°(7:30/左下)  =  CSS 90° → 135°  跨度 45°
+// ═══════════════════════════════════════════════════════════
 
-const SPEED_ARC_FROM = 180; // conic-gradient from 180°（9 点钟）
+const MAX_SPEED = 140;
+const SPEED_FROM = 225;   // CSS 225°（用户 315°）
+const SPEED_SPAN = 135;   // → CSS 0°（用户 90°）
+const SEG_GREEN_MAX = 60;
+const SEG_YELLOW_MAX = 90;
+
+const MAX_POWER_POS = 100;   // kW
+const POWER_POS_FROM = 45;   // CSS 45°（用户 135°）
+const POWER_POS_SPAN = 45;   // → CSS 90°（用户 180°）
+
+const MAX_POWER_NEG = 80;    // kW (绝对值)
+const POWER_NEG_FROM = 90;   // CSS 90°（用户 180°）
+const POWER_NEG_SPAN = 45;   // → CSS 135°（用户 225°）
 
 function buildSpeedArcStyle(speedVal) {
-  if (speedVal === null || speedVal === undefined) {
-    return '';
-  }
+  if (speedVal === null || speedVal === undefined) return '';
   const v = Math.max(0, Math.min(MAX_SPEED, speedVal));
-  // 分段对应的角度（相对 from 的偏移量）
-  const endA = (v / MAX_SPEED) * ARC_SPAN;
-  const seg1End = (SEG_GREEN_MAX / MAX_SPEED) * ARC_SPAN;    // 60 → 77.1°
-  const seg2End = (SEG_YELLOW_MAX / MAX_SPEED) * ARC_SPAN;   // 90 → 115.7°
+  const endA = (v / MAX_SPEED) * SPEED_SPAN;
+  const seg1End = (SEG_GREEN_MAX / MAX_SPEED) * SPEED_SPAN;   // 60 → 57.9°
+  const seg2End = (SEG_YELLOW_MAX / MAX_SPEED) * SPEED_SPAN;  // 90 → 86.8°
 
   const C_GREEN = '#49BC7D';
   const C_YELLOW = '#E5B33D';
   const C_RED = '#FF453A';
 
-  const parts = ['conic-gradient(from ' + SPEED_ARC_FROM + 'deg at 50% 50%, transparent 0deg'];
+  const parts = ['conic-gradient(from ' + SPEED_FROM + 'deg at 50% 50%, transparent 0deg'];
 
   if (endA <= seg1End) {
     parts.push(C_GREEN + ' 0deg');
@@ -78,6 +88,26 @@ function buildSpeedArcStyle(speedVal) {
 
   parts.push('transparent ' + endA.toFixed(2) + 'deg, transparent 360deg)');
   return 'background: ' + parts.join(', ');
+}
+
+function buildPowerArcStyle(powerKw) {
+  if (powerKw === null || powerKw === undefined || isNaN(powerKw)) return '';
+  if (powerKw >= 0) {
+    // 正输出：CSS 45°→90°，用户 135°→180°，0~100kW
+    const endA = (Math.min(powerKw, MAX_POWER_POS) / MAX_POWER_POS) * POWER_POS_SPAN;
+    if (endA === 0) return '';
+    return 'background: conic-gradient(from ' + POWER_POS_FROM + 'deg at 50% 50%, transparent 0deg, ' +
+           '#FF6B35 0deg, #FF6B35 ' + endA.toFixed(2) + 'deg, transparent ' +
+           endA.toFixed(2) + 'deg, transparent 360deg)';
+  } else {
+    // 负回收：CSS 90°→135°，用户 180°→225°，0~-80kW
+    const absKw = Math.min(Math.abs(powerKw), MAX_POWER_NEG);
+    const endA = (absKw / MAX_POWER_NEG) * POWER_NEG_SPAN;
+    if (endA === 0) return '';
+    return 'background: conic-gradient(from ' + POWER_NEG_FROM + 'deg at 50% 50%, transparent 0deg, ' +
+           '#3EC7C5 0deg, #3EC7C5 ' + endA.toFixed(2) + 'deg, transparent ' +
+           endA.toFixed(2) + 'deg, transparent 360deg)';
+  }
 }
 
 // 门序：0=左前 1=右前 2=左后 3=右后 4=前备箱 5=后备箱
@@ -127,6 +157,7 @@ function build(vs) {
   model.drive.powerOutStyle = 'width: ' + (model.drive.powerDir === 'out' ? model.drive.powerPct : 0) + '%';
   model.drive.powerRegenStyle = 'width: ' + (model.drive.powerDir === 'regen' ? model.drive.powerPct : 0) + '%';
   model.drive.speedArcStyle = buildSpeedArcStyle(model.drive.speedVal);
+  model.drive.powerArcStyle = buildPowerArcStyle(model.drive.powerKw);
 
   // 充电页
   model.charge = {
