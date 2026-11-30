@@ -57,8 +57,11 @@ function formatScanDevice(d) {
 
 // ── 当前位置 ──────────────────────────────────────────────────────
 const MAP_GEOCODER_URL = 'https://apis.map.qq.com/ws/geocoder/v1/';
-const GEO_REFRESH_MS = 60000; // 地址最短重解析间隔（定位本身是秒级持续回调）
-const GEO_MIN_MOVE_M = 50;    // 移动超过该距离才重新解析地址
+const GEO_MIN_INTERVAL_MS = 30000;  // 两次请求的最小间隔（定位回调是秒级的）
+const GEO_MIN_MOVE_M = 200;         // 移动超过该距离才重新解析地址
+const GEO_REFRESH_MS = 300000;      // 静止时最长缓存 5 分钟
+const GEO_QUOTA_RETRY_MS = 1800000; // 额度受限后冷却 30 分钟再自动重试（Key 恢复后无需等次日）
+const STORAGE_GEO_QUOTA = 'geoQuotaAt'; // 额度受限的时间戳
 
 function loadMapKey() {
   try {
@@ -105,6 +108,12 @@ Page({
 
   onLoad() {
     this._mapKey = loadMapKey(); // 腾讯地图 Key（缺失时定位只显示经纬度）
+    try {
+      this._geoQuotaAt = Number(wx.getStorageSync(STORAGE_GEO_QUOTA)) || 0;
+      wx.removeStorageSync('geoQuotaDate'); // 清理旧版按日期锁定的缓存
+    } catch (e) {
+      this._geoQuotaAt = 0;
+    }
     // 上次连接过的车机：优先用它的 VIN，并在加载后自动重连
     this._lastVehicle = readLastVehicle();
     const vin = String((this._lastVehicle && this._lastVehicle.vin)
@@ -202,19 +211,19 @@ Page({
 
     // 诊断日志（面板打开时每 2s 推到调试面板一次；关闭时连字符串都不拼）
     const now = Date.now();
-    if (this.data.showDebug && (!this._diagTimer || now - this._diagTimer > 2000)) {
-      this._diagTimer = now;
-      const driveFresh = model.ready && vs.fresh.drive;
-      this.pushLog('[speed-diag] ready=' + model.ready
-        + ' link=' + vs.link.state
-        + ' fresh.drive=' + vs.fresh.drive
-        + ' driveFresh=' + driveFresh
-        + ' snap.speed=' + vs.snap.speedKmh
-        + ' model.speedVal=' + model.drive.speedVal
-        + ' model.speedText=' + model.drive.speedText
-        + ' powerKw=' + vs.snap.motorPowerKw
-        + ' t_drive_ts=' + (this._vstate._ts ? this._vstate._ts['drive'] : '?'));
-    }
+    // if (this.data.showDebug && (!this._diagTimer || now - this._diagTimer > 2000)) {
+    //   this._diagTimer = now;
+    //   const driveFresh = model.ready && vs.fresh.drive;
+    //   this.pushLog('[speed-diag] ready=' + model.ready
+    //     + ' link=' + vs.link.state
+    //     + ' fresh.drive=' + vs.fresh.drive
+    //     + ' driveFresh=' + driveFresh
+    //     + ' snap.speed=' + vs.snap.speedKmh
+    //     + ' model.speedVal=' + model.drive.speedVal
+    //     + ' model.speedText=' + model.drive.speedText
+    //     + ' powerKw=' + vs.snap.motorPowerKw
+    //     + ' t_drive_ts=' + (this._vstate._ts ? this._vstate._ts['drive'] : '?'));
+    // }
 
     // 速度平滑过渡
     this._tweenSpeed(model);
@@ -335,7 +344,7 @@ Page({
           this._pairDeadline = 0;
           this.setPair({ active: false });
           this.setData({ stateText: 'ready · 加密会话' });
-        } else this.pushLog('会话失败: ' + (ev.reason || ''));
+        } else this.pushLog('会话失败: ' + (ev.reason || ''), true);
         break;
       case 'notPaired':
         this._pairDeadline = 0;
@@ -354,7 +363,7 @@ Page({
         // fault 已由客户端日志记录
         break;
       case 'error':
-        if (ev.message === 'NO_KEY') this.pushLog('缺少私钥：请复制 config/secret.example.js 为 config/secret.js');
+        if (ev.message === 'NO_KEY') this.pushLog('缺少私钥：请复制 config/secret.example.js 为 config/secret.js', true);
         break;
       default:
         break;
@@ -418,6 +427,7 @@ Page({
       fail: (err) => {
         this._locStarted = false;
         const msg = (err && err.errMsg) || '';
+        this.pushLog('[location] 启动失败: ' + msg, true);
         const denied = /auth|deny|denied|permission/i.test(msg);
         this.setLoc({
           state: 'denied',
@@ -439,16 +449,27 @@ Page({
     }
   },
 
-  // 未授权时点击定位块 → 打开设置页，用户允许后自动恢复定位
+  // 未授权时点击 → 打开设置；其他失败状态点击 → 清掉额度冷却并立即重试
   tapLocation() {
-    if (this.data.location.state !== 'denied') return;
-    if (typeof wx.openSetting !== 'function') return;
-    wx.openSetting({
-      success: (res) => {
-        if (res.authSetting && res.authSetting['scope.userLocation']) this.startLocation();
-      },
-      fail: () => {},
-    });
+    const st = this.data.location.state;
+    if (st === 'denied') {
+      if (typeof wx.openSetting !== 'function') return;
+      wx.openSetting({
+        success: (res) => {
+          if (res.authSetting && res.authSetting['scope.userLocation']) this.startLocation();
+        },
+        fail: () => {},
+      });
+      return;
+    }
+    if (!this._lastFix || this._geoPending) return;
+    this._geoQuotaAt = 0;
+    try { wx.removeStorageSync(STORAGE_GEO_QUOTA); } catch (e) { /* 忽略 */ }
+    this._lastGeo = null;
+    const lat = this._lastFix.lat;
+    const lng = this._lastFix.lng;
+    this.setLoc({ state: 'locating', text: '定位中…', sub: '正在重新获取地址…' });
+    this.resolveAddress(lat, lng, fmtCoord(lat) + ', ' + fmtCoord(lng));
   },
 
   onLocationFix(res) {
@@ -472,14 +493,23 @@ Page({
       this.setLoc({ state: 'locating', text: '定位中…', sub: coords });
     }
 
-    // 逆地址解析节流：首次 / 移动 ≥50m / 超过 60s
+    // 逆地址解析节流：首帧必查；之后移动 ≥200m 且距上次 ≥30s，或静止满 5 分钟
     const last = this._lastGeo;
-    const due = !last || moved >= GEO_MIN_MOVE_M || Date.now() - last.at >= GEO_REFRESH_MS;
+    const now = Date.now();
+    const due = !last
+      || (moved >= GEO_MIN_MOVE_M && now - last.at >= GEO_MIN_INTERVAL_MS)
+      || now - last.at >= GEO_REFRESH_MS;
     if (due) this.resolveAddress(lat, lng, coords);
   },
 
   resolveAddress(lat, lng, coords) {
     if (this._geoPending) return;
+    // 额度受限冷却期内不发请求：到点自动重试，也可以点击定位块立即重试
+    const sinceQuota = this._geoQuotaAt ? Date.now() - this._geoQuotaAt : 0;
+    if (sinceQuota > 0 && sinceQuota < GEO_QUOTA_RETRY_MS) {
+      this.setLoc({ state: 'coord', text: coords, sub: '地图额度受限，点击重试' });
+      return;
+    }
     this._lastGeo = { at: Date.now(), lat, lng };
     if (!this._mapKey) {
       this.setLoc({ state: 'coord', text: coords, sub: '未配置腾讯地图 Key' });
@@ -488,14 +518,28 @@ Page({
     this._geoPending = true;
     wx.request({
       url: MAP_GEOCODER_URL,
-      data: { location: lat + ',' + lng, key: this._mapKey, get_poi: 0 },
+      data: { location: lat + ',' + lng, key: this._mapKey, get_poi: 0, t: Date.now() },
       timeout: 6000,
       success: (resp) => {
         const body = (resp && resp.data) || {};
         const r = body.result || null;
         if (body.status !== 0 || !r) {
+          const status = Number(body.status);
+          const message = String(body.message || '');
+          this.pushLog('[geo] status=' + status + ' ' + message, true);
+          // 121/122/123：当日 / 当月 / 当年额度受限；记录时间戳，冷却 30 分钟后自动重试
+          if (status === 121 || status === 122 || status === 123 || /每日调用量/.test(message)) {
+            this._geoQuotaAt = Date.now();
+            try { wx.setStorageSync(STORAGE_GEO_QUOTA, this._geoQuotaAt); } catch (e) { /* 忽略 */ }
+            this.setLoc({ state: 'coord', text: coords, sub: '地图额度受限，点击重试' });
+            return;
+          }
+          if (status === 120 || /每秒调用量/.test(message)) {
+            this.setLoc({ state: 'coord', text: coords, sub: '地图请求过于频繁，稍后重试' });
+            return;
+          }
           this.setLoc({ state: 'coord', text: coords,
-            sub: '地址解析失败(' + (body.message || body.status || '未知') + ')' });
+            sub: '地址解析失败(' + (message || status || '未知') + ')' });
           return;
         }
         const rec = r.formatted_addresses && r.formatted_addresses.recommend;
@@ -505,7 +549,7 @@ Page({
         const msg = (err && err.errMsg) || '未知错误';
         const hint = /domain/i.test(msg) ? '（未配置 request 合法域名）' : '';
         this.setLoc({ state: 'coord', text: coords, sub: '地址请求失败' + hint });
-        this.pushLog('[geo] ' + msg);
+        this.pushLog('[geo] 请求失败: ' + msg, true);
       },
       complete: () => {
         this._geoPending = false;
@@ -525,7 +569,7 @@ Page({
     const vin = String(this.data.vin || '').trim().toUpperCase();
     if (vin !== this.data.vin) this.setData({ vin });
     if (!/^[A-HJ-NPR-Z0-9]{11,17}$/.test(vin)) {
-      this.pushLog('VIN 格式不合法：' + vin);
+      this.pushLog('VIN 格式不合法：' + vin, true);
       return '';
     }
     return vin;
@@ -551,7 +595,7 @@ Page({
       wx.setStorageSync(STORAGE_LAST_VEHICLE, JSON.stringify(rec));
       this._lastVehicle = rec;
     } catch (e) {
-      this.pushLog('保存上次车机失败: ' + e.message);
+      this.pushLog('保存上次车机失败: ' + e.message, true);
     }
   },
 
@@ -566,10 +610,10 @@ Page({
     this._autoConnecting = true;
     this._link.connectDevice(saved.deviceId, vin).catch((e) => {
       if (!this._autoConnecting) return; // 用户已手动接管，不再继续自动流程
-      this.pushLog('直连上次设备失败（' + e.message + '），改为按广播名扫描');
+      this.pushLog('直连上次设备失败（' + e.message + '），改为按广播名扫描', true);
       return this._link.connect(vin);
     }).catch((e) => {
-      if (this._autoConnecting) this.pushLog('自动连接失败：' + e.message + '，请点击「连接」选择车辆');
+      if (this._autoConnecting) this.pushLog('自动连接失败：' + e.message + '，请点击「连接」选择车辆', true);
     }).then(() => {
       this._autoConnecting = false;
     });
@@ -609,6 +653,7 @@ Page({
       if (this._scanSeq !== seq) return;
       this._scanning = false;
       this.setData({ 'scan.hint': '扫描失败：' + e.message });
+      this.pushLog('扫描失败: ' + e.message, true);
     });
   },
 
@@ -642,12 +687,12 @@ Page({
     this._link.connectDevice(deviceId, vin)
       .catch((err) => {
         this._pendingDeviceName = '';
-        this.pushLog('连接失败: ' + err.message);
+        this.pushLog('连接失败: ' + err.message, true);
       });
   },
 
   tapDisconnect() {
-    this._link.disconnect().catch((e) => this.pushLog('断开失败: ' + e.message));
+    this._link.disconnect().catch((e) => this.pushLog('断开失败: ' + e.message, true));
   },
 
   toggleDebug() {
@@ -665,15 +710,18 @@ Page({
     }
   },
 
-  pushLog(line) {
-    // 日志面板关闭时不生成/不推送日志，省掉字符串拼接、console 和 setData 开销
-    if (!this.data.showDebug) return;
+  // 日志始终输出到控制台（面板关闭也能看到出错原因）；面板打开时同时显示在界面上。
+  // isError=true 用 console.error 输出，便于在控制台快速筛出报错。
+  pushLog(line, isError) {
     const now = new Date();
     const ts = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + ':' + ('0' + now.getSeconds()).slice(-2);
+    const text = ts + ' ' + line;
+    if (isError) console.error('[tesla] ' + text);
+    else console.log('[tesla] ' + text);
+    if (!this.data.showDebug) return;
     this._logs = this._logs || [];
-    this._logs.push(ts + ' ' + line);
+    this._logs.push(text);
     if (this._logs.length > MAX_LOG) this._logs.splice(0, this._logs.length - MAX_LOG);
-    console.log('[tesla] ' + ts + ' ' + line);
     this.setData({ logs: this._logs.slice() });
   },
 

@@ -7,6 +7,15 @@ App({
     this.globalData.config = config;
   },
 
+  // 未捕获异常 / Promise 拒绝统一打印，便于在控制台定位
+  onError(err) {
+    console.error('[tesla][app] 未捕获异常:', err);
+  },
+
+  onUnhandledRejection(res) {
+    console.error('[tesla][app] Promise 未处理拒绝:', res && res.reason ? res.reason : res);
+  },
+
   globalData: {
     config: null,
   },
