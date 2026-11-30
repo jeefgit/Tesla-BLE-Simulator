@@ -34,41 +34,40 @@ function chargeEtaText(snap, fresh) {
 }
 
 // 速度环进度条颜色分段映射
-// 最大 140 km/h → 270° 弧（7 点钟到 5 点钟方向）
+// 最大 140 km/h → 180° 半圆（9 点钟到 3 点钟，底部平）
 // 分段：0-60 绿 / 60-90 黄 / 90-140 红
 const MAX_SPEED = 140;
-const ARC_SPAN = 270;
+const ARC_SPAN = 180;
 const SEG_GREEN_MAX = 60;   // 绿→黄 分界
 const SEG_YELLOW_MAX = 90;  // 黄→红 分界
+
+const SPEED_ARC_FROM = 180; // conic-gradient from 180°（9 点钟）
 
 function buildSpeedArcStyle(speedVal) {
   if (speedVal === null || speedVal === undefined) {
     return '';
   }
   const v = Math.max(0, Math.min(MAX_SPEED, speedVal));
-  // 分段对应的角度
-  const endA = (v / MAX_SPEED) * ARC_SPAN;                // 当前速度 → 角度
-  const seg1End = (SEG_GREEN_MAX / MAX_SPEED) * ARC_SPAN;    // 60 → 115.7°
-  const seg2End = (SEG_YELLOW_MAX / MAX_SPEED) * ARC_SPAN;   // 90 → 173.6°
+  // 分段对应的角度（相对 from 的偏移量）
+  const endA = (v / MAX_SPEED) * ARC_SPAN;
+  const seg1End = (SEG_GREEN_MAX / MAX_SPEED) * ARC_SPAN;    // 60 → 77.1°
+  const seg2End = (SEG_YELLOW_MAX / MAX_SPEED) * ARC_SPAN;   // 90 → 115.7°
 
   const C_GREEN = '#49BC7D';
   const C_YELLOW = '#E5B33D';
   const C_RED = '#FF453A';
 
-  const parts = ['conic-gradient(from 135deg at 50% 50%, transparent 0deg'];
+  const parts = ['conic-gradient(from ' + SPEED_ARC_FROM + 'deg at 50% 50%, transparent 0deg'];
 
   if (endA <= seg1End) {
-    // 只有绿段
     parts.push(C_GREEN + ' 0deg');
     parts.push(C_GREEN + ' ' + endA.toFixed(2) + 'deg');
   } else if (endA <= seg2End) {
-    // 绿段满 + 黄段部分
     parts.push(C_GREEN + ' 0deg');
     parts.push(C_GREEN + ' ' + seg1End.toFixed(2) + 'deg');
     parts.push(C_YELLOW + ' ' + seg1End.toFixed(2) + 'deg');
     parts.push(C_YELLOW + ' ' + endA.toFixed(2) + 'deg');
   } else {
-    // 绿满 + 黄满 + 红部分
     parts.push(C_GREEN + ' 0deg');
     parts.push(C_GREEN + ' ' + seg1End.toFixed(2) + 'deg');
     parts.push(C_YELLOW + ' ' + seg1End.toFixed(2) + 'deg');
@@ -79,6 +78,24 @@ function buildSpeedArcStyle(speedVal) {
 
   parts.push('transparent ' + endA.toFixed(2) + 'deg, transparent 360deg)');
   return 'background: ' + parts.join(', ');
+}
+
+// 速度环刻度：15 条短线（0-140 km/h 每 10 一条）
+// 从 9 点钟 (180°) → 3 点钟 (360°)，180° 半圆
+function buildSpeedTicks() {
+  const ticks = [];
+  const count = 15;
+  const startDeg = SPEED_ARC_FROM;  // 180° = 9 点钟
+  const spanDeg = ARC_SPAN;         // 180° 半圆
+  for (let i = 0; i < count; i++) {
+    const angle = startDeg + (i * spanDeg) / (count - 1);
+    const rotate = angle - 90;
+    ticks.push({
+      idx: i,
+      style: 'transform: rotate(' + rotate.toFixed(2) + 'deg);',
+    });
+  }
+  return ticks;
 }
 
 // 门序：0=左前 1=右前 2=左后 3=右后 4=前备箱 5=后备箱
@@ -128,6 +145,7 @@ function build(vs) {
   model.drive.powerOutStyle = 'width: ' + (model.drive.powerDir === 'out' ? model.drive.powerPct : 0) + '%';
   model.drive.powerRegenStyle = 'width: ' + (model.drive.powerDir === 'regen' ? model.drive.powerPct : 0) + '%';
   model.drive.speedArcStyle = buildSpeedArcStyle(model.drive.speedVal);
+  model.drive.speedTicks = buildSpeedTicks();
 
   // 充电页
   model.charge = {

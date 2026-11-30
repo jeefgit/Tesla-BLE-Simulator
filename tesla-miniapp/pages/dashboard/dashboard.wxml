@@ -68,13 +68,15 @@
     <!-- 中：车速环 -->
     <view class="center-panel">
       <view class="speed-ring">
-        <!-- 刻度环（静态） -->
-        <view class="speed-ticks"></view>
-        <!-- 底轨三段颜色（静态） -->
+        <!-- 底轨：三段颜色 0-140（静态） -->
         <view class="speed-arc-bg"></view>
         <!-- 当前速度进度弧（动态，JS 生成 conic-gradient） -->
         <view class="speed-arc-bar" style="{{model ? model.drive.speedArcStyle : ''}}"></view>
-
+        <!-- 刻度短线（14 大格 + 起终点，用绝对定位逐个画） -->
+        <view class="speed-ticks">
+          <view class="tick" wx:for="{{model ? model.drive.speedTicks : []}}" wx:key="idx" style="{{item.style}}"></view>
+        </view>
+        <!-- 中心遮罩 + 数字 -->
         <view class="speed-inner">
           <view class="speed-wrap">
             <text class="speed speed-main {{model ? model.drive.speedMainClass : ''}}">{{model ? model.drive.speedText : '--'}}</text>

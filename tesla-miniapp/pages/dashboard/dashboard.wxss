@@ -330,13 +330,11 @@
   border-radius: 50%;
 }
 
-/* ── 速度环：刻度 + 进度弧 + 数字 ── */
+/* ── 速度环：纯 DOM 叠加（无 mask，兼容微信小程序） ── */
 
-/* 刻度环：repeating-conic-gradient 画短线
-   7 点钟（135°）到 5 点钟（405°）共 270°，
-   每 18° 一条（270/18=15 条，对应 0-140 km/h 每 10 一大格），
-   短线 2° 宽 + 16° 间隔 */
-.speed-ticks {
+/* 底轨三段颜色（完整 0-140 半圆）
+   from 180°（9 点钟）→ 360°（3 点钟），底部 180° 区域天然透明 */
+.speed-arc-bg {
   position: absolute;
   top: 2%;
   left: 2%;
@@ -345,67 +343,58 @@
   border-radius: 50%;
   pointer-events: none;
   background:
-    repeating-conic-gradient(
-      from 135deg at 50% 50%,
-      rgba(195, 211, 235, 0.50) 0deg,
-      rgba(195, 211, 235, 0.50) 2deg,
-      transparent 2deg,
-      transparent 18deg
-    );
-  -webkit-mask:
-    radial-gradient(circle, transparent 68%, #000 68.3%);
-          mask:
-    radial-gradient(circle, transparent 68%, #000 68.3%);
-}
-
-/* 底轨三段颜色（静态 0-140 完整弧）
-   0-60=绿，60-90=黄，90-140=红，区间外透明 */
-.speed-arc-bg {
-  position: absolute;
-  top: 8%;
-  left: 8%;
-  width: 84%;
-  height: 84%;
-  border-radius: 50%;
-  pointer-events: none;
-  background:
     conic-gradient(
-      from 135deg at 50% 50%,
+      from 180deg at 50% 50%,
       transparent 0deg,
-      rgba(73, 188, 125, 0.22) 0deg,
-      rgba(73, 188, 125, 0.22) 115.7deg,
-      rgba(229, 179, 61, 0.22) 115.7deg,
-      rgba(229, 179, 61, 0.22) 173.6deg,
-      rgba(255, 69, 58, 0.22) 173.6deg,
-      rgba(255, 69, 58, 0.22) 270deg,
-      transparent 270deg,
+      rgba(73, 188, 125, 0.18) 0deg,
+      rgba(73, 188, 125, 0.18) 77.14deg,
+      rgba(229, 179, 61, 0.18) 77.14deg,
+      rgba(229, 179, 61, 0.18) 115.71deg,
+      rgba(255, 69, 58, 0.18) 115.71deg,
+      rgba(255, 69, 58, 0.18) 180deg,
+      transparent 180deg,
       transparent 360deg
     );
-  -webkit-mask:
-    radial-gradient(circle, transparent 76%, #000 76.3%);
-          mask:
-    radial-gradient(circle, transparent 76%, #000 76.3%);
 }
 
-/* 当前速度进度弧（动态）
-   JS 生成 conic-gradient 字符串内联到 style */
+/* 当前速度进度弧（动态，JS 内联 conic-gradient） */
 .speed-arc-bar {
   position: absolute;
-  top: 8%;
-  left: 8%;
-  width: 84%;
-  height: 84%;
+  top: 2%;
+  left: 2%;
+  width: 96%;
+  height: 96%;
   border-radius: 50%;
   pointer-events: none;
-  transition: background 300ms cubic-bezier(0.22, 1, 0.36, 1);
-  -webkit-mask:
-    radial-gradient(circle, transparent 76%, #000 76.3%);
-          mask:
-    radial-gradient(circle, transparent 76%, #000 76.3%);
 }
 
+/* 刻度容器 */
+.speed-ticks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 单条刻度短线
+   顶部固定在 speed-ticks 容器圆心（50%,50%），默认向上延伸到外圈
+   只靠 rotate() 辐射到目标角度 */
+.speed-ticks .tick {
+  position: absolute;
+  left: calc(50% - 1rpx);
+  top: 50%;
+  width: 2rpx;
+  height: calc(48% - 22rpx);
+  background: rgba(195, 211, 235, 0.55);
+  transform-origin: 50% 0%;
+}
+
+/* 中心遮罩 — 放大盖住内部，把 conic-gradient 天然裁成环形 */
 .speed-inner {
   position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -414,9 +403,15 @@
   height: 60%;
   margin-top: -1%;
   border-radius: 50%;
+  /* 背景从上到下：外圈完全透明（让速度弧透过来），内圈深色遮罩 */
   background:
-    radial-gradient(ellipse at 70% 35%, rgba(48, 80, 100, 0.16), transparent 42%),
-    radial-gradient(circle at 50% 50%, #020306 55%, #06090E 100%);
+    radial-gradient(
+      circle at 50% 50%,
+      #020306 0%,
+      #020306 86%,
+      rgba(2, 3, 6, 0) 86.1%
+    ),
+    radial-gradient(ellipse at 70% 35%, rgba(48, 80, 100, 0.16), transparent 42%);
 }
 
 .speed-wrap {
