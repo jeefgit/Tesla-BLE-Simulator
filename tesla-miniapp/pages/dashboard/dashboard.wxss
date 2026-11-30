@@ -330,6 +330,80 @@
   border-radius: 50%;
 }
 
+/* ── 速度环：刻度 + 进度弧 + 数字 ── */
+
+/* 刻度环：repeating-conic-gradient 画短线
+   7 点钟（135°）到 5 点钟（405°）共 270°，
+   每 18° 一条（270/18=15 条，对应 0-140 km/h 每 10 一大格），
+   短线 2° 宽 + 16° 间隔 */
+.speed-ticks {
+  position: absolute;
+  top: 2%;
+  left: 2%;
+  width: 96%;
+  height: 96%;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    repeating-conic-gradient(
+      from 135deg at 50% 50%,
+      rgba(195, 211, 235, 0.50) 0deg,
+      rgba(195, 211, 235, 0.50) 2deg,
+      transparent 2deg,
+      transparent 18deg
+    );
+  -webkit-mask:
+    radial-gradient(circle, transparent 68%, #000 68.3%);
+          mask:
+    radial-gradient(circle, transparent 68%, #000 68.3%);
+}
+
+/* 底轨三段颜色（静态 0-140 完整弧）
+   0-60=绿，60-90=黄，90-140=红，区间外透明 */
+.speed-arc-bg {
+  position: absolute;
+  top: 8%;
+  left: 8%;
+  width: 84%;
+  height: 84%;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    conic-gradient(
+      from 135deg at 50% 50%,
+      transparent 0deg,
+      rgba(73, 188, 125, 0.22) 0deg,
+      rgba(73, 188, 125, 0.22) 115.7deg,
+      rgba(229, 179, 61, 0.22) 115.7deg,
+      rgba(229, 179, 61, 0.22) 173.6deg,
+      rgba(255, 69, 58, 0.22) 173.6deg,
+      rgba(255, 69, 58, 0.22) 270deg,
+      transparent 270deg,
+      transparent 360deg
+    );
+  -webkit-mask:
+    radial-gradient(circle, transparent 76%, #000 76.3%);
+          mask:
+    radial-gradient(circle, transparent 76%, #000 76.3%);
+}
+
+/* 当前速度进度弧（动态）
+   JS 生成 conic-gradient 字符串内联到 style */
+.speed-arc-bar {
+  position: absolute;
+  top: 8%;
+  left: 8%;
+  width: 84%;
+  height: 84%;
+  border-radius: 50%;
+  pointer-events: none;
+  transition: background 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-mask:
+    radial-gradient(circle, transparent 76%, #000 76.3%);
+          mask:
+    radial-gradient(circle, transparent 76%, #000 76.3%);
+}
+
 .speed-inner {
   position: relative;
   display: flex;

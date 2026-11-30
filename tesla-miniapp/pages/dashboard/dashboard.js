@@ -115,7 +115,7 @@ Page({
   render() {
     const model = uiModel.build(this._vstate.get());
 
-    // 速度平滑过渡：300ms 内从旧值插值到目标值
+    // 速度平滑过渡
     this._tweenSpeed(model);
 
     const json = JSON.stringify(model);

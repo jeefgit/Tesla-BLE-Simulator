@@ -33,6 +33,54 @@ function chargeEtaText(snap, fresh) {
   return mins + 'min';
 }
 
+// 速度环进度条颜色分段映射
+// 最大 140 km/h → 270° 弧（7 点钟到 5 点钟方向）
+// 分段：0-60 绿 / 60-90 黄 / 90-140 红
+const MAX_SPEED = 140;
+const ARC_SPAN = 270;
+const SEG_GREEN_MAX = 60;   // 绿→黄 分界
+const SEG_YELLOW_MAX = 90;  // 黄→红 分界
+
+function buildSpeedArcStyle(speedVal) {
+  if (speedVal === null || speedVal === undefined) {
+    return '';
+  }
+  const v = Math.max(0, Math.min(MAX_SPEED, speedVal));
+  // 分段对应的角度
+  const endA = (v / MAX_SPEED) * ARC_SPAN;                // 当前速度 → 角度
+  const seg1End = (SEG_GREEN_MAX / MAX_SPEED) * ARC_SPAN;    // 60 → 115.7°
+  const seg2End = (SEG_YELLOW_MAX / MAX_SPEED) * ARC_SPAN;   // 90 → 173.6°
+
+  const C_GREEN = '#49BC7D';
+  const C_YELLOW = '#E5B33D';
+  const C_RED = '#FF453A';
+
+  const parts = ['conic-gradient(from 135deg at 50% 50%, transparent 0deg'];
+
+  if (endA <= seg1End) {
+    // 只有绿段
+    parts.push(C_GREEN + ' 0deg');
+    parts.push(C_GREEN + ' ' + endA.toFixed(2) + 'deg');
+  } else if (endA <= seg2End) {
+    // 绿段满 + 黄段部分
+    parts.push(C_GREEN + ' 0deg');
+    parts.push(C_GREEN + ' ' + seg1End.toFixed(2) + 'deg');
+    parts.push(C_YELLOW + ' ' + seg1End.toFixed(2) + 'deg');
+    parts.push(C_YELLOW + ' ' + endA.toFixed(2) + 'deg');
+  } else {
+    // 绿满 + 黄满 + 红部分
+    parts.push(C_GREEN + ' 0deg');
+    parts.push(C_GREEN + ' ' + seg1End.toFixed(2) + 'deg');
+    parts.push(C_YELLOW + ' ' + seg1End.toFixed(2) + 'deg');
+    parts.push(C_YELLOW + ' ' + seg2End.toFixed(2) + 'deg');
+    parts.push(C_RED + ' ' + seg2End.toFixed(2) + 'deg');
+    parts.push(C_RED + ' ' + endA.toFixed(2) + 'deg');
+  }
+
+  parts.push('transparent ' + endA.toFixed(2) + 'deg, transparent 360deg)');
+  return 'background: ' + parts.join(', ');
+}
+
 // 门序：0=左前 1=右前 2=左后 3=右后 4=前备箱 5=后备箱
 const DOOR_NAMES = ['FL', 'FR', 'RL', 'RR', 'FRUNK', 'TRUNK'];
 
@@ -79,6 +127,7 @@ function build(vs) {
   // WXML 内联样式串预生成（避免 VS Code 对 style="{{}}" 的 CSS 误报）
   model.drive.powerOutStyle = 'width: ' + (model.drive.powerDir === 'out' ? model.drive.powerPct : 0) + '%';
   model.drive.powerRegenStyle = 'width: ' + (model.drive.powerDir === 'regen' ? model.drive.powerPct : 0) + '%';
+  model.drive.speedArcStyle = buildSpeedArcStyle(model.drive.speedVal);
 
   // 充电页
   model.charge = {
