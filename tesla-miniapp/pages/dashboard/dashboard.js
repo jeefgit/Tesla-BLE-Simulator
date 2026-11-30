@@ -11,6 +11,8 @@ const REDRAW_MS = 250;
 const MAX_LOG = 40;
 const DOUBLE_TAP_MS = 300;
 const SPEED_TWEEN_MS = 180;
+const STORAGE_VIN = 'vin';
+const STORAGE_LAST_VEHICLE = 'lastVehicle';
 
 function loadPrivKeyHex() {
   try {
@@ -18,6 +20,24 @@ function loadPrivKeyHex() {
     return secret.CLIENT_KEY_HEX || '';
   } catch (e) {
     return '';
+  }
+}
+
+// 读取上次成功连接的车辆（deviceId 在 Android 为 MAC、iOS 为本机 UUID，通常可跨启动复用）
+function readLastVehicle() {
+  try {
+    const raw = wx.getStorageSync(STORAGE_LAST_VEHICLE);
+    if (!raw) return null;
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj !== 'object' || !obj.deviceId) return null;
+    return {
+      vin: String(obj.vin || '').trim().toUpperCase(),
+      deviceId: String(obj.deviceId),
+      name: String(obj.name || ''),
+      at: Number(obj.at) || 0,
+    };
+  } catch (e) {
+    return null;
   }
 }
 
@@ -53,7 +73,10 @@ Page({
   },
 
   onLoad() {
-    const vin = String(wx.getStorageSync('vin') || config.CFG.VIN || '').trim().toUpperCase();
+    // 上次连接过的车机：优先用它的 VIN，并在加载后自动重连
+    this._lastVehicle = readLastVehicle();
+    const vin = String((this._lastVehicle && this._lastVehicle.vin)
+      || wx.getStorageSync(STORAGE_VIN) || config.CFG.VIN || '').trim().toUpperCase();
     this.setData({ vin });
     this.updateClock();
     this._clockTimer = setInterval(() => this.updateClock(), 1000);
@@ -74,7 +97,16 @@ Page({
         stateText: s.state + (s.detail ? ' · ' + s.detail : ''),
         connecting: busy,
       });
-      if (s.state === 'ready' && this.data.scan.active) this.setData({ 'scan.active': false });
+      if (s.state === 'ready') {
+        if (this.data.scan.active) this.setData({ 'scan.active': false });
+        // 连接成功后记住这台车，下次启动直接重连
+        const readyVin = String(this.data.vin || '').trim().toUpperCase();
+        if (this._link.deviceId && readyVin) {
+          const name = this._pendingDeviceName || (this._lastVehicle && this._lastVehicle.name) || '';
+          this.saveLastVehicle(readyVin, this._link.deviceId, name);
+          this._pendingDeviceName = '';
+        }
+      }
       this.pushLog('→ ' + s.state + ' ' + s.detail);
     });
 
@@ -94,6 +126,11 @@ Page({
       const st = this._link.stats;
       this.setData({ statsText: 'rx ' + st.rxBytes + 'B/' + st.rxFrames + '帧' });
     });
+
+    // 缓存过上次车机就自动重连，省去每次手动扫描选择
+    if (this._lastVehicle && this._lastVehicle.deviceId) {
+      setTimeout(() => this.autoConnectLast(), 300);
+    }
   },
 
   onReady() {
@@ -335,7 +372,45 @@ Page({
   tapConnect() {
     const vin = this.normalizedVin();
     if (!vin) return;
+    // 手动连接优先：先终止启动时的自动重连，避免两条流程并发
+    if (this._autoConnecting) {
+      this._autoConnecting = false;
+      this._link.disconnect().then(() => this.startScan(), () => this.startScan());
+      return;
+    }
     this.startScan();
+  },
+
+  // 记住上次成功连接的车辆，下次启动直接连接，不再扫描选择
+  saveLastVehicle(vin, deviceId, name) {
+    const rec = { vin: vin, deviceId: deviceId, name: name || '', at: Date.now() };
+    try {
+      wx.setStorageSync(STORAGE_VIN, vin);
+      wx.setStorageSync(STORAGE_LAST_VEHICLE, JSON.stringify(rec));
+      this._lastVehicle = rec;
+    } catch (e) {
+      this.pushLog('保存上次车机失败: ' + e.message);
+    }
+  },
+
+  // 启动时自动重连上次车机：先按 deviceId 直连，失败再按广播名扫描
+  autoConnectLast() {
+    const saved = this._lastVehicle;
+    const vin = this.normalizedVin();
+    if (!saved || !saved.deviceId || !vin) return;
+    if (this._link.state !== 'idle') return;
+    if (this._scanning || this.data.scan.active) return; // 用户已经手动开始扫描时不抢占
+    this.pushLog('自动连接上次车机：' + (saved.name || saved.deviceId));
+    this._autoConnecting = true;
+    this._link.connectDevice(saved.deviceId, vin).catch((e) => {
+      if (!this._autoConnecting) return; // 用户已手动接管，不再继续自动流程
+      this.pushLog('直连上次设备失败（' + e.message + '），改为按广播名扫描');
+      return this._link.connect(vin);
+    }).catch((e) => {
+      if (this._autoConnecting) this.pushLog('自动连接失败：' + e.message + '，请点击「连接」选择车辆');
+    }).then(() => {
+      this._autoConnecting = false;
+    });
   },
 
   // 扫描所有 BLE 设备并列出，由用户手动选择要连接的车
@@ -400,9 +475,13 @@ Page({
     this._scanning = false;
     this._link.stopScanNow();
     this.setData({ 'scan.active': false });
+    this._pendingDeviceName = dev ? dev.title : '';
     this.pushLog('手动连接：' + (dev ? dev.title : deviceId));
     this._link.connectDevice(deviceId, vin)
-      .catch((err) => this.pushLog('连接失败: ' + err.message));
+      .catch((err) => {
+        this._pendingDeviceName = '';
+        this.pushLog('连接失败: ' + err.message);
+      });
   },
 
   tapDisconnect() {
