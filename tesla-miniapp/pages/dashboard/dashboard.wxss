@@ -799,245 +799,181 @@
 
 .range-block {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
-.range-head {
+/* ── 环形电量仪表（纯 CSS conic-gradient） ────────────────────── */
+.gauge-wrap {
+  position: relative;
+  width: 126rpx;
+  height: 126rpx;
+  flex-shrink: 0;
+  margin-top: 2rpx;
+}
+
+/* 所有圆环的基础：绝对定位、铺满、圆形 */
+.gauge-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+/* 外圈底色：整圈白色（未充部分），进度弧按电量分档着色叠在之上 */
+.gauge-ring-scale {
+  background: #E8EEF5;
+}
+
+/* 当前电量进度弧：conic-gradient 由 JS 动态注入 */
+.gauge-ring-progress {
+  transition: background 0.5s ease;
+}
+
+/* 充电时内圈呼吸虚线（border 实现） */
+.gauge-ring-charge {
+  top: 13rpx;
+  left: 13rpx;
+  width: calc(100% - 26rpx);
+  height: calc(100% - 26rpx);
+  background: transparent;
+  border: 1rpx dashed #6EDB9A;
+  box-sizing: border-box;
+  animation: charge-dash-rotate 4s linear infinite;
+}
+
+@keyframes charge-dash-rotate {
+  to { transform: rotate(360deg); }
+}
+
+/* 内圆遮罩：盖在两层 conic-gradient 上，只露出外圈 */
+.gauge-inner {
+  position: absolute;
+  top: 12rpx;
+  left: 12rpx;
+  width: calc(100% - 24rpx);
+  height: calc(100% - 24rpx);
+  border-radius: 50%;
+  background: #05070B;
+  box-shadow:
+    inset 0 1rpx 4rpx rgba(0, 0, 0, 0.6),
+    0 0 12rpx rgba(0, 0, 0, 0.4);
+}
+
+/* 中心内容：百分比 + 续航 */
+.gauge-center {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.gauge-num {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
 }
 
-.range-head-right {
-  display: flex;
-  align-items: baseline;
+.gauge-soc {
+  color: #F2F6FB;
+  font-size: 26rpx;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
-.charging-tag {
-  margin-right: 8rpx;
-  color: #6EDB9A;
+.gauge-soc-sign {
+  margin-left: 1rpx;
+  color: #8FA3B8;
   font-size: 11rpx;
+  font-weight: 300;
+}
+
+/* 圆内续航里程 */
+.gauge-sub {
+  display: flex;
+  align-items: baseline;
+  margin-top: 3rpx;
+}
+
+.gauge-sub-val {
+  color: #C9D6E4;
+  font-size: 12rpx;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge-sub-unit {
+  margin-left: 1rpx;
+  color: #6F7C8B;
+  font-size: 9rpx;
+  font-weight: 400;
+}
+
+/* 充电状态徽标 */
+.gauge-charge-badge {
+  position: absolute;
+  bottom: -6rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1rpx 6rpx;
+  color: #6EDB9A;
+  font-size: 9rpx;
   letter-spacing: 1rpx;
+  background: rgba(110, 219, 154, 0.12);
+  border-radius: 4rpx;
   animation: charge-breathe 2s ease-in-out infinite;
 }
 
 @keyframes charge-breathe {
-  0%, 100% { opacity: 0.55; }
+  0%, 100% { opacity: 0.5; }
   50%      { opacity: 1; }
 }
 
-.soc-value {
-  color: #F2F4F8;
-  font-size: 22rpx;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+/* ── 低电量(<10%)：红色呼吸 ────────────────────────────────────── */
+.lv-low .gauge-soc {
+  color: #FF5A4E;
+  animation: low-pulse 2s ease-in-out infinite;
 }
 
-.soc-unit {
-  margin-left: 2rpx;
-  color: #7C8593;
-  font-size: 12rpx;
+@keyframes low-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.7; }
 }
 
-/* ── 电池胶囊 ─────────────────────────────────────────────────── */
-.battery {
-  display: flex;
-  align-items: center;
-  margin-top: 12rpx;
+/* 偏低电量(10%~19%)：黄色 */
+.lv-mid .gauge-soc {
+  color: #FFD46E;
 }
 
-.battery-shell {
-  position: relative;
-  flex: 1;
-  height: 15rpx;
-  border-radius: 5rpx;
-  background: linear-gradient(180deg, #191D23, #10141A);
-  box-shadow:
-    inset 0 1rpx 4rpx rgba(0, 0, 0, 0.85),
-    0 0 0 1rpx rgba(195, 211, 235, 0.07);
-  overflow: hidden;
+/* 未知态：全灰 */
+.lv-none .gauge-ring-scale {
+  background: #2A3038;
+}
+.lv-none .gauge-soc {
+  color: #4A5360;
 }
 
-.battery-fill {
-  position: relative;
-  height: 100%;
-  border-radius: 4rpx;
-  overflow: hidden;
-  background: linear-gradient(90deg, #49BC7D, #8BE5AC);
-  box-shadow: 0 0 12rpx rgba(91, 220, 147, 0.32);
-  transition: width 0.45s ease, background 0.35s ease, box-shadow 0.35s ease;
+/* 电量等级联动圆内续航数字 */
+.lv-mid .gauge-sub-val {
+  color: #FFD46E;
 }
 
-/* 电量分档配色：>=50% 绿，20%~49% 琥珀，<20% 红 */
-.lv-mid .battery-fill {
-  background: linear-gradient(90deg, #D99A2B, #FFD46E);
-  box-shadow: 0 0 12rpx rgba(235, 178, 66, 0.32);
+.lv-low .gauge-sub-val {
+  color: #FF5A4E;
 }
 
-.lv-low .battery-fill {
-  background: linear-gradient(90deg, #D94B2B, #FF8A5B);
-  box-shadow: 0 0 12rpx rgba(255, 90, 57, 0.35);
-}
-
-.lv-none .battery-fill {
-  background: #3A4048;
-  box-shadow: none;
-}
-
-/* 四分之一刻度线：叠在填充之上，保留电池分段感 */
-.battery-grid {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  background: repeating-linear-gradient(90deg,
-    rgba(4, 7, 11, 0.5) 0,
-    rgba(4, 7, 11, 0.5) 1rpx,
-    transparent 1rpx,
-    transparent 25%);
-}
-
-/* 充电时的横向流光 */
-.battery-shine {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 45%;
-  opacity: 0;
-  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
-}
-
-.is-charging .battery-shine {
-  opacity: 0.9;
-  animation: battery-sheen 2.2s linear infinite;
-}
-
-@keyframes battery-sheen {
-  0%   { transform: translateX(-120%); }
-  100% { transform: translateX(320%); }
-}
-
-/* 电池正极凸点 */
-.battery-cap {
-  flex: 0 0 auto;
-  width: 3rpx;
-  height: 7rpx;
-  margin-left: 2rpx;
-  border-radius: 0 2rpx 2rpx 0;
-  background: rgba(195, 211, 235, 0.25);
-}
-
-/* ── 续航读数 ─────────────────────────────────────────────────── */
-.range-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 14rpx;
-  padding: 12rpx 14rpx;
-  border-radius: 8rpx;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
-  box-shadow:
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.05),
-    inset 0 -1rpx 0 rgba(0, 0, 0, 0.4);
-}
-
-.range-foot-left {
-  display: flex;
-  align-items: center;
-}
-
-/* 里程图标：两个同心菱形路标 */
-.range-icon {
-  position: relative;
-  flex: 0 0 auto;
-  width: 14rpx;
-  height: 14rpx;
-  margin-right: 6rpx;
-  background: currentColor;
-  color: #5F7C96;
-  transform: rotate(45deg);
-  border-radius: 2rpx;
-  opacity: 0.85;
-}
-
-.range-icon::after {
-  content: '';
-  position: absolute;
-  inset: 3rpx;
-  background: #05070B;
-  border-radius: 1rpx;
-}
-
-.range-label {
-  color: #6E7683;
-  font-size: 11rpx;
-  letter-spacing: 1rpx;
-}
-
-.range-readout {
-  display: flex;
-  align-items: baseline;
-}
-
-.range-value {
-  color: #EAF0F8;
-  font-size: 40rpx;
-  font-weight: 200;
-  line-height: 1;
-  letter-spacing: 2rpx;
-  font-variant-numeric: tabular-nums;
-  background: linear-gradient(180deg, #FFFFFF 0%, #B8D4E8 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  filter: drop-shadow(0 0 12rpx rgba(120, 190, 235, 0.15));
-}
-
-.range-unit {
-  margin-left: 4rpx;
-  color: #6F7C8B;
-  font-size: 13rpx;
-  font-weight: 400;
-  letter-spacing: 1rpx;
-}
-
-/* 电量等级联动续航数字配色 */
-.lv-mid .range-icon { color: #C49A4E; }
-.lv-mid .range-value {
-  background: linear-gradient(180deg, #FFE9B0 0%, #D99A2B 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  filter: drop-shadow(0 0 14rpx rgba(235, 178, 66, 0.2));
-}
-
-.lv-low .range-icon { color: #E06B50; animation: icon-pulse 1.6s ease-in-out infinite; }
-.lv-low .range-value {
-  background: linear-gradient(180deg, #FFC6A8 0%, #D94B2B 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  filter: drop-shadow(0 0 18rpx rgba(255, 110, 70, 0.28));
-  animation: range-low-breathe 2.2s ease-in-out infinite;
-}
-
-.lv-none .range-value {
-  background: #4A5360;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  filter: none;
-}
-
-@keyframes range-low-breathe {
-  0%, 100% { filter: drop-shadow(0 0 14rpx rgba(255, 110, 70, 0.22)); }
-  50%      { filter: drop-shadow(0 0 26rpx rgba(255, 110, 70, 0.4)); }
-}
-
-@keyframes icon-pulse {
-  0%, 100% { opacity: 0.85; }
-  50%      { opacity: 0.4; }
+.lv-none .gauge-sub-val {
+  color: #4A5360;
 }
 
 /* ── 调试日志 ───────────────────────────────────────────────────── */

@@ -125,35 +125,34 @@
       </view>
 
       <view class="range-block lv-{{model ? model.charge.socLevel : 'none'}} {{model && model.charge.charging ? 'is-charging' : ''}}">
-        <view class="range-head">
-          <text class="panel-cap">电量</text>
-          <view class="range-head-right">
-            <text class="charging-tag" wx:if="{{model && model.charge.charging}}">充电中</text>
-            <text class="soc-value">{{model ? model.charge.socText : '--'}}<text class="soc-unit">%</text></text>
-          </view>
-        </view>
+        <!-- 环形电量仪表（纯 CSS：两层 conic-gradient 叠加） -->
+        <view class="gauge-wrap">
+          <!-- 外圈底色：整圈白色（未充部分） -->
+          <view class="gauge-ring gauge-ring-scale"></view>
 
-        <!-- 电池胶囊：填充随电量分档变色，充电时带流光 -->
-        <view class="battery">
-          <view class="battery-shell">
-            <view class="battery-fill" style="{{model ? model.charge.socBarStyle : 'width: 0%'}}">
-              <view class="battery-shine"></view>
+          <!-- 已充部分：按电量分档着色（绿/黄/红），12 点起逆时针 -->
+          <view class="gauge-ring gauge-ring-progress" style="{{model ? model.charge.gaugeProgressStyle : ''}}"></view>
+
+          <!-- 充电时内圈呼吸虚线 -->
+          <view wx:if="{{model && model.charge.charging}}" class="gauge-ring gauge-ring-charge"></view>
+
+          <!-- 内圆遮罩（只露出外圈 11rpx 环） -->
+          <view class="gauge-inner"></view>
+
+          <!-- 圆内：电量百分比 + 续航里程 -->
+          <view class="gauge-center">
+            <view class="gauge-num">
+              <text class="gauge-soc">{{model ? model.charge.socText : '--'}}</text>
+              <text class="gauge-soc-sign">%</text>
             </view>
-            <view class="battery-grid"></view>
+            <view class="gauge-sub">
+              <text class="gauge-sub-val">{{model ? model.charge.rangeText : '--'}}</text>
+              <text class="gauge-sub-unit">km</text>
+            </view>
           </view>
-          <view class="battery-cap"></view>
-        </view>
 
-        <!-- 续航读数：数字放大强调，等级联动配色 -->
-        <view class="range-foot">
-          <view class="range-foot-left">
-            <view class="range-icon"></view>
-            <text class="range-label">预估续航</text>
-          </view>
-          <view class="range-readout">
-            <text class="range-value">{{model ? model.charge.rangeText : '--'}}</text>
-            <text class="range-unit">km</text>
-          </view>
+          <!-- 充电徽标 -->
+          <view class="gauge-charge-badge" wx:if="{{model && model.charge.charging}}">充电</view>
         </view>
       </view>
     </view>

@@ -172,10 +172,28 @@ function build(vs) {
     charging: ready && fresh.charge ? snap.charging === true : false,
   };
   model.charge.socBarStyle = 'width: ' + (model.charge.socVal || 0) + '%';
-  // 电量分档：用于电池条配色与续航读数告警色
+  // 电量分档：>=20% 绿色(high)，10%~19% 黄色(mid)，<10% 红色(low)
   model.charge.socLevel = model.charge.socVal === null || model.charge.socVal === undefined
     ? 'none'
-    : (model.charge.socVal < 20 ? 'low' : (model.charge.socVal < 50 ? 'mid' : 'high'));
+    : (model.charge.socVal < 10 ? 'low' : (model.charge.socVal < 20 ? 'mid' : 'high'));
+
+  // 环形仪表进度弧：12 点方向为 0%（conic-gradient 0deg 即 12 点），逆时针增长，一圈 = 100%
+  // conic-gradient 角度本身是顺时针增长的，所以逆时针 X 度
+  // 对应顺时针区间 [360-X, 360]（360 即 12 点方向）
+  const socPct = model.charge.socVal !== null && model.charge.socVal !== undefined
+    ? Math.max(0, Math.min(100, model.charge.socVal)) : 0;
+  const gaugeDeg = Math.round(socPct / 100 * 360);
+  const ccwStartDeg = 360 - gaugeDeg;
+  // 已充电部分按分档取色，剩余部分保持白色
+  const progressColor = model.charge.socLevel === 'low'
+    ? '#FF5A4E' : (model.charge.socLevel === 'mid' ? '#FFD46E' : '#49BC7D');
+  if (model.charge.socVal === null || model.charge.socVal === undefined) {
+    model.charge.gaugeProgressStyle = '';
+  } else {
+    model.charge.gaugeProgressStyle = 'background: conic-gradient(from 0deg, '
+      + 'transparent 0deg, transparent ' + ccwStartDeg + 'deg, '
+      + progressColor + ' ' + ccwStartDeg + 'deg, ' + progressColor + ' 360deg);';
+  }
 
   // 门状态（任一打开时叠加显示）
   const doorsFresh = ready && fresh.doors;
