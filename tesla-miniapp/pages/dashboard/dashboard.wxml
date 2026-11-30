@@ -1,15 +1,28 @@
 <view class="page">
-  <!-- 顶栏：车外/车内温度 · 行驶状态 · 时间 -->
+  <!-- 顶栏：车外/车内温度 · 车锁状态 · 行驶状态 · 连接/时间 -->
   <view class="topbar">
-    <view class="temps">
-      <view class="temp-item">
-        <text class="temp-label">车外</text>
-        <text class="temp-value">{{model ? model.climate.outsideText : '--'}}°<text class="temp-c">C</text></text>
+    <view class="topbar-left">
+      <view class="temps">
+        <view class="temp-item">
+          <text class="temp-label">车外</text>
+          <text class="temp-value">{{model ? model.climate.outsideText : '--'}}°<text class="temp-c">C</text></text>
+        </view>
+        <view class="temp-sep"></view>
+        <view class="temp-item">
+          <text class="temp-label">车内</text>
+          <text class="temp-value">{{model ? model.climate.insideText : '--'}}°<text class="temp-c">C</text></text>
+        </view>
       </view>
+
+      <!-- 车锁状态：只读显示车辆中控锁，不参与连接控制 -->
       <view class="temp-sep"></view>
-      <view class="temp-item">
-        <text class="temp-label">车内</text>
-        <text class="temp-value">{{model ? model.climate.insideText : '--'}}°<text class="temp-c">C</text></text>
+      <view class="lock-status">
+        <view class="lock-icon {{model && model.locked === true ? 'locked' : (model && model.locked === false ? 'unlocked' : 'unknown')}}">
+          <view class="lock-shackle"></view>
+          <view class="lock-body"></view>
+        </view>
+        <text class="lock-label">车锁</text>
+        <text class="lock-state {{model && model.locked === true ? 'locked' : (model && model.locked === false ? 'unlocked' : '')}}">{{model && model.locked === true ? '已锁定' : (model && model.locked === false ? '未锁定' : '未知')}}</text>
       </view>
     </view>
 
@@ -19,6 +32,7 @@
     </view>
 
     <view class="topbar-right">
+      <view class="conn-btn" bindtap="tapConnection">{{model && model.ready ? '断开' : '连接'}}</view>
       <text class="clock">{{clock}}</text>
     </view>
   </view>
@@ -65,34 +79,8 @@
       </view>
     </view>
 
-    <!-- 右：车锁 + 电量/续航 -->
+    <!-- 右：电量/续航 -->
     <view class="right-panel">
-      <view class="lock-block" bindtap="tapLock">
-        <text class="panel-cap">车锁</text>
-        <view class="lock-row">
-          <view class="lock-icon {{model && model.ready ? (model.locked === false ? 'unlocked' : 'locked') : 'offline'}}">
-            <view class="lock-shackle"></view>
-            <view class="lock-body"></view>
-          </view>
-          <view class="lock-copy">
-            <block wx:if="{{model && model.ready}}">
-              <text class="lock-title">{{model.locked === true ? '设备已锁定' : (model.locked === false ? '设备未锁定' : '设备已连接')}}</text>
-              <text class="lock-sub">轻触断开</text>
-            </block>
-            <block wx:elif="{{stateText === 'idle'}}">
-              <text class="lock-title">设备未连接</text>
-              <text class="lock-sub">轻触选择设备</text>
-            </block>
-            <block wx:else>
-              <text class="lock-title compact">{{stateText}}</text>
-              <text class="lock-sub">正在建立链路</text>
-            </block>
-          </view>
-        </view>
-      </view>
-
-      <view class="right-divider"></view>
-
       <view class="range-block">
         <view class="range-head">
           <text class="panel-cap">电量</text>

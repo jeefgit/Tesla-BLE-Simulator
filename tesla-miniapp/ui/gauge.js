@@ -299,7 +299,7 @@ function drawCockpit(ctx, W, H, m) {
     ctx.stroke();
   });
 
-  text(ctx, m.locked === true ? '设备已锁定' : (m.locked === false ? '设备未锁定' : '设备未连接'), rightX, H * 0.73, 30 * u, '#F7F9FC', { bold: true });
+  text(ctx, m.locked === true ? '已锁定' : (m.locked === false ? '未锁定' : '未知'), rightX, H * 0.73, 30 * u, '#F7F9FC', { bold: true });
 
   // 底部续航条
   const bottomY = H * 0.87;
