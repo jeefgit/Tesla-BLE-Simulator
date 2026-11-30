@@ -172,6 +172,10 @@ Page({
     if (this._lastVehicle && this._lastVehicle.deviceId) {
       setTimeout(() => this.autoConnectLast(), 300);
     }
+
+    // 注册到 App 层，小程序切后台（App.onHide）时自动清理 BLE + 定位，
+    // 避免手机后台持续耗电。onUnload 时会先注销再自己清理，不会重复。
+    this._registerAppCleanup();
   },
 
   onReady() {
@@ -179,24 +183,55 @@ Page({
     this._redrawTimer = setInterval(() => this.render(), REDRAW_MS);
   },
 
-  // 页面可见时持续定位，隐藏/卸载时停止，避免后台耗电
+  // 页面可见时持续定位
   onShow() {
     this.startLocation();
   },
 
+  // 页面被覆盖（如扫描弹窗）时停止定位，BLE 保持连接
   onHide() {
     this.stopLocation();
   },
 
+  // 页面卸载：先注销 App 层的 cleanup，防止重复调用，再执行清理
   onUnload() {
+    this._unregisterAppCleanup();
+    this._fullCleanup();
+  },
+
+  // ── 清理注册（防止小程序切后台 / 页面卸载时 BLE 和定位一直耗电）──────
+  _registerAppCleanup() {
+    try {
+      const app = getApp();
+      const list = app.globalData._appCleanups = app.globalData._appCleanups || [];
+      const fn = () => this._fullCleanup();
+      list.push(fn);
+      this._appCleanupFn = fn;
+    } catch (e) { /* App 未就绪时忽略 */ }
+  },
+
+  _unregisterAppCleanup() {
+    if (!this._appCleanupFn) return;
+    try {
+      const list = getApp().globalData._appCleanups;
+      if (list) {
+        const idx = list.indexOf(this._appCleanupFn);
+        if (idx >= 0) list.splice(idx, 1);
+      }
+    } catch (e) { /* 忽略 */ }
+    this._appCleanupFn = null;
+  },
+
+  // 完整清理：定时器 + 定位 + BLE 扫描 + 客户端轮询 + 断开连接
+  _fullCleanup() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
     clearTimeout(this._speedCommitTimer);
     this._scanSeq = (this._scanSeq || 0) + 1;
     this.stopLocation();
-    this._link.stopScanNow();
-    this._client.stop();
-    this._link.disconnect();
+    if (this._link) this._link.stopScanNow();
+    if (this._client) this._client.stop();
+    if (this._link) this._link.disconnect();
   },
 
   updateClock() {

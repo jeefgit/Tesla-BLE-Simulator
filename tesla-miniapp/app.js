@@ -5,7 +5,20 @@ App({
   onLaunch() {
     // 全局配置挂到 app 上，页面通过 getApp().globalData 读取
     this.globalData.config = config;
+    this.globalData._appCleanups = [];
   },
+
+  // 小程序切后台：断开 BLE、停止定位，避免手机持续耗电
+  onHide() {
+    const list = this.globalData._appCleanups || [];
+    for (let i = 0; i < list.length; i++) {
+      try { list[i](); } catch (e) { /* 单个清理失败不影响其他 */ }
+    }
+  },
+
+  // 小程序恢复前台：空实现即可
+  // 页面 onShow 会重新 startLocation，BleLink 有自动重连机制
+  onShow() {},
 
   // 未捕获异常 / Promise 拒绝统一打印，便于在控制台定位
   onError(err) {
@@ -18,5 +31,6 @@ App({
 
   globalData: {
     config: null,
+    _appCleanups: null,
   },
 });
