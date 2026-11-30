@@ -117,7 +117,7 @@ class BumbleTeslaServer:
                 asyncio.create_task(self._safe_restart_advertising())
 
         await self.device.power_on()
-        self.device.gatt_server.max_mtu = 256
+        self.device.gatt_server.max_mtu = 515  # 与手机端 MTU_TARGET 对齐（512 payload + 3B ATT 头）
         # BLE 4.0 芯片在连接建立后不支持同时广播，auto_restart 设为 False 避免硬件返回 COMMAND_DISALLOWED
         await self.device.start_advertising(own_address_type=OwnAddressType.PUBLIC, auto_restart=False)
         print(f"[Bumble] [+] 特斯拉 BLE 空中广播启动成功！广播名: {self.ble_name}")
