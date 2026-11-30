@@ -116,9 +116,9 @@ Page({
     const vs = this._vstate.get();
     const model = uiModel.build(vs);
 
-    // 诊断日志（每 2s 推到页面内调试面板一次）
+    // 诊断日志（面板打开时每 2s 推到调试面板一次；关闭时连字符串都不拼）
     const now = Date.now();
-    if (!this._diagTimer || now - this._diagTimer > 2000) {
+    if (this.data.showDebug && (!this._diagTimer || now - this._diagTimer > 2000)) {
       this._diagTimer = now;
       const driveFresh = model.ready && vs.fresh.drive;
       this.pushLog('[speed-diag] ready=' + model.ready
@@ -420,6 +420,8 @@ Page({
   },
 
   pushLog(line) {
+    // 日志面板关闭时不生成/不推送日志，省掉字符串拼接、console 和 setData 开销
+    if (!this.data.showDebug) return;
     const now = new Date();
     const ts = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + ':' + ('0' + now.getSeconds()).slice(-2);
     this._logs = this._logs || [];
