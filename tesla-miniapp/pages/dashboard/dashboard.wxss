@@ -81,7 +81,7 @@
 .temp-sep {
   width: 1rpx;
   height: 16rpx;
-  margin: 0 22rpx;
+  margin: 0 14rpx;
   background: rgba(195, 211, 235, 0.16);
 }
 
@@ -89,13 +89,6 @@
 .lock-status {
   display: flex;
   align-items: center;
-}
-
-.lock-label {
-  margin-right: 6rpx;
-  color: #7C8593;
-  font-size: 11rpx;
-  letter-spacing: 2rpx;
 }
 
 .lock-state {
@@ -107,6 +100,15 @@
 
 .lock-state.locked { color: #6EDB9A; }
 .lock-state.unlocked { color: #FFA033; }
+
+/* 顶栏车门告警（任一开启时显示） */
+.door-warn {
+  color: #FF453A;
+  font-size: 12rpx;
+  line-height: 1;
+  letter-spacing: 1rpx;
+  white-space: nowrap;
+}
 
 .mode-status {
   display: flex;
@@ -584,7 +586,7 @@
   flex: 0 0 auto;
   width: 26rpx;
   height: 26rpx;
-  margin-right: 8rpx;
+  margin-right: 6rpx;
   color: #59616D;
 }
 

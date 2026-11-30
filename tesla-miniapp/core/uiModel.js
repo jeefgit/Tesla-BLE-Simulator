@@ -115,6 +115,7 @@ function buildPowerArcStyle(powerKw) {
 
 // 门序：0=左前 1=右前 2=左后 3=右后 4=前备箱 5=后备箱
 const DOOR_NAMES = ['FL', 'FR', 'RL', 'RR', 'FRUNK', 'TRUNK'];
+const DOOR_LABELS = ['左前门', '右前门', '左后门', '右后门', '前备箱', '后备箱'];
 
 function build(vs) {
   const { snap, fresh, link } = vs;
@@ -176,13 +177,14 @@ function build(vs) {
   // 门状态（任一打开时叠加显示）
   const doorsFresh = ready && fresh.doors;
   const doors = [];
+  const openNames = [];
   let anyOpen = false;
   for (let i = 0; i < 6; i++) {
     const open = doorsFresh ? snap.doors[i] === true : false;
-    if (open) anyOpen = true;
+    if (open) { anyOpen = true; openNames.push(DOOR_LABELS[i]); }
     doors.push({ name: DOOR_NAMES[i], open, unknown: !doorsFresh });
   }
-  model.doors = { doors, anyOpen, unknown: !doorsFresh };
+  model.doors = { doors, anyOpen, unknown: !doorsFresh, openText: openNames.join(' ') };
 
   // 胎压（bar，低于 2.7 告警）
   const tpmsFresh = ready && fresh.tpms;

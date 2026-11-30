@@ -21,9 +21,12 @@
           <view class="lock-shackle"></view>
           <view class="lock-body"></view>
         </view>
-        <text class="lock-label">车锁</text>
         <text class="lock-state {{model && model.locked === true ? 'locked' : (model && model.locked === false ? 'unlocked' : '')}}">{{model && model.locked === true ? '已锁定' : (model && model.locked === false ? '未锁定' : '未知')}}</text>
       </view>
+
+      <!-- 车门告警：任一车门/前备箱/后备箱开启时显示 -->
+      <view class="temp-sep" wx:if="{{model && model.doors.anyOpen}}"></view>
+      <view class="door-warn" wx:if="{{model && model.doors.anyOpen}}">车门开启 · {{model.doors.openText}}</view>
     </view>
 
     <view class="mode-status {{model && model.ready ? 'live' : ''}}">
