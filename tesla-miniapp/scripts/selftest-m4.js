@@ -113,6 +113,12 @@ console.log('1. pbCodec 基础');
   r2.next();
   eq(r2.readInt32(), -10, 'int32 负数解码');
 
+  // 负数按 protobuf 规范是 10 字节符号扩展 varint（真车/模拟器实际编码）
+  const r2b = new pb.PbReader(new Uint8Array([0x08,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]));
+  r2b.next();
+  eq(r2b.readInt32(), -1, 'int32 10 字节符号扩展负数解码');
+
   // fixed32
   const w3 = new pb.PbWriter();
   w3.putFixed32(1, 0x12345678);

@@ -38,8 +38,9 @@ function chargeEtaText(snap, fresh) {
 // 转换 CSS conic-gradient (水平右=0°,顺时针)： css = (user - 90 + 360) % 360
 // ───────────────────────────────────────────────────────────
 // 速度：用户 315°(10:30/左上) → 90°(3:00/水平右)  =  CSS 225° → 0°  跨度 135°
-// 功率正：用户 135°(4:30/右下) → 180°(6:00/正下)  =  CSS 45° → 90°   跨度 45°
-// 功率负：用户 180°(6:00/正下) → 225°(7:30/左下)  =  CSS 90° → 135°  跨度 45°
+// 功率零点：用户 180°(6:00/正下) = CSS 90°
+// 功率正：从零点向用户 135°(4:30/右下) 展开  =  CSS 90° → 45°（逆时针，用 from 前移模拟）
+// 功率负：从零点向用户 225°(7:30/左下) 展开  =  CSS 90° → 135°（顺时针）
 // ═══════════════════════════════════════════════════════════
 
 const MAX_SPEED = 140;
@@ -48,13 +49,13 @@ const SPEED_SPAN = 135;   // → CSS 0°（用户 90°）
 const SEG_GREEN_MAX = 60;
 const SEG_YELLOW_MAX = 90;
 
+const POWER_ZERO = 90;       // CSS 90°（用户 180° / 6:00）：正负功率共用零点
+
 const MAX_POWER_POS = 100;   // kW
-const POWER_POS_FROM = 45;   // CSS 45°（用户 135°）
-const POWER_POS_SPAN = 45;   // → CSS 90°（用户 180°）
+const POWER_POS_SPAN = 45;   // 零点 → CSS 45°（用户 135°）
 
 const MAX_POWER_NEG = 80;    // kW (绝对值)
-const POWER_NEG_FROM = 90;   // CSS 90°（用户 180°）
-const POWER_NEG_SPAN = 45;   // → CSS 135°（用户 225°）
+const POWER_NEG_SPAN = 45;   // 零点 → CSS 135°（用户 225°）
 
 function buildSpeedArcStyle(speedVal) {
   if (speedVal === null || speedVal === undefined) return '';
@@ -93,18 +94,20 @@ function buildSpeedArcStyle(speedVal) {
 function buildPowerArcStyle(powerKw) {
   if (powerKw === null || powerKw === undefined || isNaN(powerKw)) return '';
   if (powerKw >= 0) {
-    // 正输出：CSS 45°→90°，用户 135°→180°，0~100kW
+    // 正输出：零点 6:00(CSS 90°) 固定不动，随功率增大向 4:30(CSS 45°) 展开。
+    // conic-gradient 只能顺时针扫，所以把起始角前移 endA，颜色段正好落在 [90-endA, 90]。
     const endA = (Math.min(powerKw, MAX_POWER_POS) / MAX_POWER_POS) * POWER_POS_SPAN;
     if (endA === 0) return '';
-    return 'background: conic-gradient(from ' + POWER_POS_FROM + 'deg at 50% 50%, transparent 0deg, ' +
+    const fromA = POWER_ZERO - endA;
+    return 'background: conic-gradient(from ' + fromA.toFixed(2) + 'deg at 50% 50%, ' +
            '#FF6B35 0deg, #FF6B35 ' + endA.toFixed(2) + 'deg, transparent ' +
            endA.toFixed(2) + 'deg, transparent 360deg)';
   } else {
-    // 负回收：CSS 90°→135°，用户 180°→225°，0~-80kW
+    // 负回收：零点 6:00(CSS 90°) 固定，向 7:30(CSS 135°) 展开
     const absKw = Math.min(Math.abs(powerKw), MAX_POWER_NEG);
     const endA = (absKw / MAX_POWER_NEG) * POWER_NEG_SPAN;
     if (endA === 0) return '';
-    return 'background: conic-gradient(from ' + POWER_NEG_FROM + 'deg at 50% 50%, transparent 0deg, ' +
+    return 'background: conic-gradient(from ' + POWER_ZERO + 'deg at 50% 50%, ' +
            '#3EC7C5 0deg, #3EC7C5 ' + endA.toFixed(2) + 'deg, transparent ' +
            endA.toFixed(2) + 'deg, transparent 360deg)';
   }

@@ -168,11 +168,21 @@ class PbReader {
     return dv.getFloat32(0, true);
   }
 
-  // varint 有符号 int32（proto3 负数按二补码 64bit varint 编码）
+  // varint 有符号 int32。protobuf 对负数是 64bit 符号扩展的 10 字节 varint，
+  // Number 累加会超精度，且 _varint() 有 49bit 位宽上限会直接判坏，
+  // 这里用 BigInt 读到最多 10 字节，再按 32bit 二补码取回负数。
   readInt32() {
-    const v = this.readVarint();
-    if (v === null) return null;
-    return v >= 0x80000000 ? v - 0x100000000 : v;
+    const save = this._o;
+    let v = 0n;
+    let shift = 0n;
+    for (;;) {
+      if (this._o >= this._b.length || shift > 63n) { this._o = save; return null; }
+      const b = this._b[this._o++];
+      v |= BigInt(b & 0x7f) << shift;
+      if (!(b & 0x80)) break;
+      shift += 7n;
+    }
+    return Number(BigInt.asIntN(32, v));
   }
 
   skip(wire) {
