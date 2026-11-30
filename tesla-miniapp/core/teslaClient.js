@@ -136,16 +136,24 @@ class TeslaClient {
   _resetCryptoState() {
     this._hasSession = false;
     this._session.reset();
+    // 关键：清掉上一条连接残留的半帧，否则重连后的握手响应会接在旧字节后面，
+    // 长度前缀错位后可能一直组不出合法帧，表现为握手请求无限重发。
+    this._parser.reset();
     this._pollPending = null;
     this._parser.setHandshakeDone(false);
+    this._challenge = null;
+    this._routing = null;
     this._hsTries = 0;
     this._nextHsAt = 0;
+    this._nextDriveAt = 0;
     this._auxQueue = [];
     this._nextAuxAt = 0;
     this._notPaired = false;
     this._pairSends = 0;
     this._pairWaitNfc = false;
+    this._pairWaitLogged = false;
     this._pairStartedAt = 0;
+    this._nextPairAt = 0;
     // plain 回退只在同一次连接内判定，断线后重新走加密握手
     if (this._plainMode) {
       this._plainMode = false;
@@ -278,7 +286,9 @@ class TeslaClient {
     const delay = this._hsTries <= CFG.HANDSHAKE_MAX_RETRY
       ? CFG.HANDSHAKE_RETRY_MS : CFG.HANDSHAKE_RETRY_LONG_MS;
     this._nextHsAt = nowMs() + delay;
-    this._log('发送握手请求 #' + this._hsTries);
+    const st = this._link.stats || {};
+    this._log('发送握手请求 #' + this._hsTries + '（已收 ' + (st.rxFrames || 0)
+      + ' 帧/' + (st.rxBytes || 0) + 'B）');
     this._send(pb.frameOf(body)).catch((e) => this._log('握手发送失败: ' + e.message));
   }
 

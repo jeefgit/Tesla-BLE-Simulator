@@ -2542,7 +2542,13 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
             # 5. 遥测数据推送机制 (支持真车节奏分批推送 vs 理想 20Hz 连续推送)
             if server is not None:
                 is_conn = await server.is_connected()
+                was_conn = state.is_connected()
                 state.set_connected(is_conn)
+                if was_conn and not is_conn and crypto_server is not None:
+                    # 断线时清空会话和 FrameReassembler，避免旧连接的半帧污染
+                    # 重连后的第一个握手请求（表现为客户端握手无限重试）。
+                    crypto_server.reset()
+                    log_queue.put("[CRYPTO] BLE 断开，已清空会话与重组缓冲，等待重连后重新握手")
                 
                 if is_conn:
                     # 自动剧本时钟：连接期间统一按 20Hz 推进（与推送通道/协议路径解耦）

@@ -317,8 +317,11 @@ console.log('5. 会话建立首轮调度');
   const before = Date.now();
   client._hasSession = false;
   client._auxQueue = [{ kind: 'tire', notBefore: 0 }]; // 模拟残留状态
+  client._parser.feed(new Uint8Array([0x00, 0x10, 0x01])); // 模拟上一条连接残留的半帧
+  ok(client._parser.buffered > 0, '重连前解析器存在残留半帧');
   // 直接走 _handleHandshakeResponse 的成功路径太重，这里校验 reset + 手动置时序语义
   client._resetCryptoState();
+  ok(client._parser.buffered === 0, 'reset 清空解析器残留半帧');
   ok(client._auxQueue.length === 0 && client._nextAuxAt === 0 && client._nextDriveAt === 0, 'reset 清空 aux/drive 时序');
   client._hasSession = true;
   client._nextDriveAt = before + 100;

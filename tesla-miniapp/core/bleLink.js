@@ -109,6 +109,14 @@ class BleLink {
     }
     if (!this._globalHooksInstalled) {
       this._globalHooksInstalled = true;
+      // 断开时 closeBluetoothAdapter 会让部分平台丢掉全局监听；重连后先摘旧监听
+      // 再注册一次，避免“连上了但收不到任何 notify”导致握手无限重试。
+      if (typeof wx.offBLEConnectionStateChange === 'function') {
+        try { wx.offBLEConnectionStateChange(); } catch (e) { /* 忽略 */ }
+      }
+      if (typeof wx.offBLECharacteristicValueChange === 'function') {
+        try { wx.offBLECharacteristicValueChange(); } catch (e) { /* 忽略 */ }
+      }
       wx.onBLEConnectionStateChange((res) => this._onConnState(res));
       wx.onBLECharacteristicValueChange((res) => this._onNotify(res));
     }
@@ -126,6 +134,9 @@ class BleLink {
 
   _onNotify(res) {
     if (!res.value) return;
+    // 未就绪（断开/重连中）或来自旧设备的迟到通知，不能喂给当前会话的解析器
+    if (this._state !== STATE.READY) return;
+    if (this._deviceId && res.deviceId && res.deviceId !== this._deviceId) return;
     const bytes = new Uint8Array(res.value);
     this._rxBytes += bytes.length;
     this._rxFrames += 1;
@@ -573,6 +584,8 @@ class BleLink {
       try { await wxp(wx.closeBLEConnection, { deviceId: id }); } catch (e) { /* 忽略 */ }
     }
     try { await wxp(wx.closeBluetoothAdapter); } catch (e) { /* 忽略 */ }
+    // 适配器已关闭，下次 openBluetoothAdapter 后需要重新注册全局监听
+    this._globalHooksInstalled = false;
     this._setState(STATE.IDLE, '已断开');
   }
 
