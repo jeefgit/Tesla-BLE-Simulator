@@ -307,37 +307,60 @@
   position: absolute;
   z-index: 2;
   border-radius: 999rpx;
-  background: #FF453A;
-  box-shadow: 0 0 10rpx 2rpx rgba(255, 69, 58, 0.70);
   pointer-events: none;
-  animation: door-blink 1.1s ease-in-out infinite;
+  animation: door-breathe 1.6s ease-in-out infinite;
 }
 
-/* 侧门：沿车身两侧的竖向灯条（对齐 car-top.png 的车身左右边缘） */
+/* 侧门：沿车身两侧的竖向灯条（两端渐隐，融进车身轮廓） */
 .door-mark.side {
-  width: 3rpx;
-  height: 14%;
+  width: 4rpx;
+  height: 15%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 69, 58, 0) 0%,
+    rgba(255, 107, 96, 0.85) 20%,
+    #FF5B50 50%,
+    rgba(255, 107, 96, 0.85) 80%,
+    rgba(255, 69, 58, 0) 100%
+  );
+  box-shadow:
+    0 0 6rpx rgba(255, 69, 58, 0.85),
+    0 0 16rpx rgba(255, 69, 58, 0.50),
+    0 0 30rpx rgba(255, 69, 58, 0.22);
 }
 
-.door-mark.side.fl { left: 18.5%; top: 30%; }
-.door-mark.side.rl { left: 18.5%; top: 51%; }
-.door-mark.side.fr { right: 18.5%; top: 30%; }
-.door-mark.side.rr { right: 18.5%; top: 51%; }
+.door-mark.side.fl { left: 18.5%; top: 29.5%; }
+.door-mark.side.rl { left: 18.5%; top: 50.5%; }
+.door-mark.side.fr { right: 18.5%; top: 29.5%; }
+.door-mark.side.rr { right: 18.5%; top: 50.5%; }
 
 /* 前备箱 / 后备箱：横向灯条 */
 .door-mark.cap {
-  left: 50%;
+  left: 54%;
   width: 26%;
-  height: 3rpx;
+  height: 4rpx;
   transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 69, 58, 0) 0%,
+    rgba(255, 107, 96, 0.85) 20%,
+    #FF5B50 50%,
+    rgba(255, 107, 96, 0.85) 80%,
+    rgba(255, 69, 58, 0) 100%
+  );
+  box-shadow:
+    0 0 6rpx rgba(255, 69, 58, 0.85),
+    0 0 16rpx rgba(255, 69, 58, 0.50),
+    0 0 30rpx rgba(255, 69, 58, 0.22);
 }
 
 .door-mark.cap.frunk { top: 20%; }
 .door-mark.cap.trunk { bottom: 19%; }
 
-@keyframes door-blink {
+/* 呼吸式明暗，比硬闪更柔和 */
+@keyframes door-breathe {
   0%, 100% { opacity: 1; }
-  50%      { opacity: 0.30; }
+  50%      { opacity: 0.45; }
 }
 
 /* 中：车速环 */
