@@ -562,7 +562,7 @@
   pointer-events: none;
 }
 
-/* 中心遮罩 — 93% 直径盖住内部，环形单边厚度 ≈ 半径 1/20 */
+/* 中心遮罩 — 与续航圆环同宽：弧外沿 96%，遮罩 = 96% - 14rpx → 环宽 7rpx */
 .speed-inner {
   position: relative;
   z-index: 2;
@@ -570,8 +570,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 93%;
-  height: 93%;
+  width: calc(96% - 14rpx);
+  height: calc(96% - 14rpx);
   border-radius: 50%;
   background:
     radial-gradient(
@@ -835,10 +835,10 @@
 
 /* 充电时内圈呼吸虚线（border 实现） */
 .gauge-ring-charge {
-  top: 13rpx;
-  left: 13rpx;
-  width: calc(100% - 26rpx);
-  height: calc(100% - 26rpx);
+  top: 8rpx;
+  left: 8rpx;
+  width: calc(100% - 16rpx);
+  height: calc(100% - 16rpx);
   background: transparent;
   border: 1rpx dashed #6EDB9A;
   box-sizing: border-box;
@@ -852,10 +852,10 @@
 /* 内圆遮罩：盖在两层 conic-gradient 上，只露出外圈 */
 .gauge-inner {
   position: absolute;
-  top: 12rpx;
-  left: 12rpx;
-  width: calc(100% - 24rpx);
-  height: calc(100% - 24rpx);
+  top: 7rpx;
+  left: 7rpx;
+  width: calc(100% - 14rpx);
+  height: calc(100% - 14rpx);
   border-radius: 50%;
   background: #05070B;
   box-shadow:
