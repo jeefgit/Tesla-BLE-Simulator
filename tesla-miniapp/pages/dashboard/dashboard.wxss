@@ -823,9 +823,16 @@
   border-radius: 50%;
 }
 
-/* 外圈底色：整圈白色（未充部分），进度弧按电量分档着色叠在之上 */
+/* 外圈底色：与速度环一致的金属暗色环（未充部分） */
 .gauge-ring-scale {
-  background: #E8EEF5;
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      #0A0D11 0%,
+      #172027 86%,
+      #35434A 94%,
+      rgba(160, 191, 203, 0.62) 100%
+    );
 }
 
 /* 当前电量进度弧：conic-gradient 由 JS 动态注入 */
@@ -955,9 +962,16 @@
   color: #FFD46E;
 }
 
-/* 未知态：全灰 */
+/* 未知态：暗灰金属环 */
 .lv-none .gauge-ring-scale {
-  background: #2A3038;
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      #0A0D11 0%,
+      #161B21 86%,
+      #262E36 94%,
+      rgba(120, 140, 152, 0.35) 100%
+    );
 }
 .lv-none .gauge-soc {
   color: #4A5360;
