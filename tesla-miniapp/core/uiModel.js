@@ -184,13 +184,13 @@ function build(vs) {
   }
   model.doors = { doors, anyOpen, unknown: !doorsFresh };
 
-  // 胎压（bar，低于 2.0 告警）
+  // 胎压（bar，低于 2.7 告警）
   const tpmsFresh = ready && fresh.tpms;
   model.tpms = {
     values: ['FL', 'FR', 'RL', 'RR'].map((n, i) => ({
       name: n,
       text: fmtNum(snap.tpms ? snap.tpms[i] : null, 2, tpmsFresh),
-      low: tpmsFresh && snap.tpms[i] !== null && snap.tpms[i] > 0 && snap.tpms[i] < 2.0,
+      low: tpmsFresh && snap.tpms[i] !== null && snap.tpms[i] > 0 && snap.tpms[i] < 2.7,
     })),
   };
 

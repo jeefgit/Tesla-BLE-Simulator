@@ -215,9 +215,9 @@ console.log('2. 响应调度与状态写入');
   ok(vstate.get().snap.locked === false, 'locked=false');
   ok(JSON.stringify(vstate.get().snap.doors) === JSON.stringify([true, false, false, false, false, false]), 'doors[0]=true（FL 开）');
 
-  // 2d. tire 响应：RL 1.8 bar 低于 2.0 阈值
+  // 2d. tire 响应：RL 1.8 bar 低于 2.7 阈值
   client._pollPending = freshPending('tire');
-  openQueue = [buildTireResponse([2.3, 2.4, 1.8, 2.5])];
+  openQueue = [buildTireResponse([2.8, 2.4, 1.8, 2.5])];
   client._handleEncryptedResponse(fakeEncResponse());
   ok(vstate.get().snap.tpms[2] !== null && Math.abs(vstate.get().snap.tpms[2] - 1.8) < 0.01, 'tpms[2]=1.8');
 
@@ -248,8 +248,8 @@ console.log('3. UI 模型（ETA/门/胎压/温度）');
   const m2 = uiModel.build(vstate.get());
   ok(m2.page === 'charge', 'charging=true → charge 页');
   ok(m2.charge.etaText === '30min', '62kW/50% → ETA 30min（62kWh 电池组假设）');
-  ok(m2.tpms.values[2].low === true, '1.8 bar < 2.0 → low 告警');
-  ok(m2.tpms.values[0].low === false, '2.3 bar 不告警');
+  ok(m2.tpms.values[2].low === true, '1.8 bar < 2.7 → low 告警');
+  ok(m2.tpms.values[0].low === false, '2.8 bar 不告警');
   ok(m2.climate.insideText === '21.5' && m2.climate.outsideText === '18.2', '温度文本保留 1 位小数');
 
   const rangeState = new VehicleState();
