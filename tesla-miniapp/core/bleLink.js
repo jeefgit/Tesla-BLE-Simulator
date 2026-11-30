@@ -531,7 +531,7 @@ class BleLink {
     for (;;) {
       const chunkSize = this._chunkSize;
       const chunks = Math.max(1, Math.ceil(payload.length / chunkSize));
-      this._log('[tx] ' + payload.length + 'B → ' + chunks + ' 包（单片 ≤' + chunkSize + 'B）');
+      //this._log('[tx] ' + payload.length + 'B → ' + chunks + ' 包（单片 ≤' + chunkSize + 'B）');
       let idx = 0;
       try {
         for (let off = 0; off < payload.length; off += chunkSize, idx++) {

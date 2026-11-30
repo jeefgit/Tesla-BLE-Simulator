@@ -16,7 +16,7 @@ const { parseCarServerResponse } = require('./carServer');
 const sessionCrypto = require('./crypto/session');
 const crypto = require('./crypto/index');
 const pb = require('./pbCodec');
-const { fromHex, toHex } = require('../utils/bytes');
+const { fromHex, toHex, bytesEqual } = require('../utils/bytes');
 
 const MILES_TO_KM = 1.609344;
 const TICK_MS = 100;
@@ -80,6 +80,9 @@ class TeslaClient {
     this._routing = null;
 
     this._pollPending = null; // { reqTag, counter, uuid, kind, sentAt }
+    // 响应超时自适应：实测 RTT 的滑动平均 + 连续超时倍率
+    this._pollRttEwma = 0;
+    this._pollTimeoutBackoff = 1;
     this._nextDriveAt = 0;
     // 辅助数据批次：每 30s 一次性入队 charge/climate/closures/tire，
     // 串行连续抓取（类别之间不再间隔一个轮询周期）
@@ -95,7 +98,7 @@ class TeslaClient {
     this._pairWaitLogged = false;
 
     this.stats = { hsSent: 0, hsOk: 0, cmdsSent: 0, respOk: 0, respFail: 0,
-      timeouts: 0, decodeFail: 0, dropped: 0, noise: 0 };
+      timeouts: 0, staleResp: 0, lastRttMs: 0, decodeFail: 0, dropped: 0, noise: 0 };
     this._lastFaultLogAt = 0;
     this._lastDropLogAt = 0;
     this._timer = null;
@@ -140,6 +143,8 @@ class TeslaClient {
     // 长度前缀错位后可能一直组不出合法帧，表现为握手请求无限重发。
     this._parser.reset();
     this._pollPending = null;
+    this._pollRttEwma = 0;
+    this._pollTimeoutBackoff = 1;
     this._parser.setHandshakeDone(false);
     this._challenge = null;
     this._routing = null;
@@ -227,13 +232,17 @@ class TeslaClient {
       return;
     }
 
-    // 加密轮询：在途超时 → 清理并按类别退避
-    if (this._pollPending && now - this._pollPending.sentAt > CFG.POLL_RESPONSE_TIMEOUT_MS) {
+    // 加密轮询：在途超时 → 清理并按类别退避。
+    // 阈值随实测 RTT 和连续超时自适应：链路慢时自动放宽，避免每条响应都晚于
+    // 固定 1.5s 而永远被丢弃；链路恢复后 EWMA 会慢慢收敛回基准值。
+    if (this._pollPending && now - this._pollPending.sentAt > this._effectivePollTimeoutMs()) {
       const kind = this._pollPending.kind;
       this._pollPending = null;
       this.stats.timeouts++;
+      this._bumpPollTimeout();
       this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
-      this._logThrottled('轮询响应超时（' + this.stats.timeouts + ' 次）', 3000);
+      this._logThrottled('轮询响应超时（' + this.stats.timeouts + ' 次，下次阈值 '
+        + Math.round(this._effectivePollTimeoutMs()) + 'ms）', 3000);
     }
     if (!this._pollPending) {
       // 辅助批次到点：一次性入队所有辅助类别
@@ -384,13 +393,14 @@ class TeslaClient {
       flags: sessionCrypto.FLAG_ENCRYPT_RESPONSE,
       uuid: uuid,
     });
-    this._pollPending = {
+    const pending = {
       reqTag: sealed.tag,
       counter: sealed.counter,
       uuid: uuid,
       kind: kind,
       sentAt: nowMs(),
     };
+    this._pollPending = pending;
     this.stats.cmdsSent++;
     // Drive 发送即排下一周期（正常响应到达时会再次重排）；
     // 辅助批次的 30s 周期在入队时已排好，这里不再改动
@@ -399,9 +409,15 @@ class TeslaClient {
     } else {
       this._log('辅助轮询: ' + kind);
     }
-    this._send(pb.frameOf(body)).catch((e) => {
-      this._pollPending = null;
-      this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
+    this._send(pb.frameOf(body)).then(() => {
+      // 分片写入可能耗时，写完后重新起算响应等待，避免把发送时间算进超时
+      if (this._pollPending === pending) pending.sentAt = nowMs();
+    }).catch((e) => {
+      // 只清理自己这条命令：若已超时并发出下一条，不能误清新命令的 pending
+      if (this._pollPending === pending) {
+        this._pollPending = null;
+        this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
+      }
       this._log('轮询发送失败: ' + e.message);
     });
   }
@@ -428,6 +444,12 @@ class TeslaClient {
 
     // 已建立会话
     if (rm.fault !== FAULT_NONE) {
+      // 迟到命令的 fault 不能影响当前在途命令（否则会清空 pending 并触发失步）
+      if (this._isStaleResponse(rm)) {
+        this.stats.staleResp++;
+        this._logThrottled('丢弃迟到 fault 响应（累计 ' + this.stats.staleResp + '）', 5000);
+        return;
+      }
       this._handleFault(rm.fault);
       return;
     }
@@ -445,7 +467,16 @@ class TeslaClient {
     }
 
     if (rm.ciphertext) {
-      // 老固件忽略 FLAG_ENCRYPT_RESPONSE：负载直接是明文 CarServer.Response
+      // 老固件忽略 FLAG_ENCRYPT_RESPONSE：负载直接是明文 CarServer.Response。
+      // 这类响应没有 resp 签名数据，同样要按“命令完成”处理在途 pending，
+      // 否则 pending 会一直挂到超时，表现为轮询响应超时后数据不再刷新。
+      if (this._isStaleResponse(rm)) {
+        this.stats.staleResp++;
+        this._logThrottled('丢弃迟到明文响应（累计 ' + this.stats.staleResp + '）', 5000);
+        return;
+      }
+      const pending = this._pollPending;
+      if (pending) this._completePoll(pending);
       this._applyVehicleData(rm.ciphertext);
     }
   }
@@ -493,30 +524,31 @@ class TeslaClient {
 
   _handleEncryptedResponse(rm) {
     const pending = this._pollPending;
-    if (!pending) return; // 无在途命令的响应（重复响应）丢弃
+    if (!pending) return; // 无在途命令的响应（重复/迟到响应）丢弃
+    // 车端若回显 request_uuid，先判断归属：迟到的旧响应不能拿去解密当前命令，
+    // 否则认证失败会误伤当前在途命令，形成“响应总是晚一步”的死循环。
+    if (this._isStaleResponse(rm)) {
+      this.stats.staleResp++;
+      this._logThrottled('丢弃迟到响应（request_uuid 不匹配，累计 '
+        + this.stats.staleResp + '）', 5000);
+      return;
+    }
     const resp = rm.resp;
-    if (!resp.nonce || resp.nonce.length !== 12 || !resp.tag || resp.tag.length !== 16) {
-      this._log('响应签名字段非法');
+    if (!resp || !resp.nonce || resp.nonce.length !== 12 || !resp.tag || resp.tag.length !== 16) {
       this.stats.respFail++;
-      this._pollPending = null;
-      this._scheduleNextPoll(pending.kind, CFG.POLL_RETRY_MS);
+      this._logThrottled('响应签名字段非法（累计 ' + this.stats.respFail + '）', 3000);
+      // 保留在途命令，交给超时重试；立即清空会让紧随其后的真实响应被丢弃
       return;
     }
     const plain = this._session.openResponse(
       rm.ciphertext, resp.nonce, resp.counter, resp.tag, rm.fault, rm.flags, pending.reqTag);
-    this._pollPending = null;
     if (!plain) {
       this.stats.respFail++;
       this._logThrottled('响应解密/认证失败（累计 ' + this.stats.respFail + '）', 3000);
-      this._scheduleNextPoll(pending.kind, CFG.POLL_RETRY_MS);
-      this._emit({ type: 'fault', fault: FAULT_INVALID_SIGNATURE });
+      // 同样保留 pending：可能只是上一条超时命令的迟到响应，真实响应还在路上
       return;
     }
-    this.stats.respOk++;
-    // 成功响应：只重排 Drive；辅助批次在入队时已排好 30s 周期
-    if (pending.kind === 'drive') {
-      this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
-    }
+    this._completePoll(pending);
     this._applyVehicleData(plain);
   }
 
@@ -563,6 +595,57 @@ class TeslaClient {
   }
 
   // ── 发送与工具 ────────────────────────────────────────────────────
+  // 判断响应是否属于已超时/更早的命令：仅当车端回显 request_uuid 且与在途
+  // 命令不一致时成立。真车通常不回显该字段，此时返回 false，由调用方按
+  // “保留 pending、等超时”的保守策略处理。
+  _isStaleResponse(rm) {
+    const pending = this._pollPending;
+    if (!pending || !pending.uuid || pending.uuid.length === 0) return false;
+    if (!rm || !rm.requestUuid || rm.requestUuid.length === 0) return false;
+    return !bytesEqual(rm.requestUuid, pending.uuid);
+  }
+
+  // 响应超时上限（自适应后的最大值）
+  _maxPollTimeoutMs() {
+    const base = CFG.POLL_RESPONSE_TIMEOUT_MS;
+    return Math.max(base, CFG.POLL_RESPONSE_TIMEOUT_MAX_MS || base * 4);
+  }
+
+  // 当前有效响应超时：基准值、3×实测 RTT、连续超时倍率三者取最大后封顶
+  _effectivePollTimeoutMs() {
+    const base = CFG.POLL_RESPONSE_TIMEOUT_MS;
+    const rttBased = this._pollRttEwma > 0 ? this._pollRttEwma * 3 : 0;
+    const backoffBased = base * this._pollTimeoutBackoff;
+    return Math.min(this._maxPollTimeoutMs(), Math.max(base, rttBased, backoffBased));
+  }
+
+  // 连续超时：放宽阈值（×1.5，封顶），给慢链路一次成功机会
+  _bumpPollTimeout() {
+    const maxFactor = this._maxPollTimeoutMs() / CFG.POLL_RESPONSE_TIMEOUT_MS;
+    this._pollTimeoutBackoff = Math.min(this._pollTimeoutBackoff * 1.5, maxFactor);
+  }
+
+  // 一条轮询命令成功完成（加密或明文响应）：清在途、记 RTT、重排 Drive。
+  // 辅助批次在入队时已排好 30s 周期，这里不改动。
+  _completePoll(pending) {
+    if (this._pollPending === pending) this._pollPending = null;
+    this._notePollRtt(pending.sentAt);
+    this.stats.respOk++;
+    if (pending.kind === 'drive') {
+      this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
+    }
+  }
+
+  // 成功响应：记录 RTT 滑动平均并复位连续超时倍率
+  _notePollRtt(sentAt) {
+    const rtt = Math.max(0, nowMs() - sentAt);
+    this.stats.lastRttMs = rtt;
+    this._pollRttEwma = this._pollRttEwma > 0
+      ? this._pollRttEwma * 0.8 + rtt * 0.2
+      : rtt;
+    this._pollTimeoutBackoff = 1;
+  }
+
   // 失败重排（drive 独立周期；辅助类别放回批次队列稍后重试）
   _scheduleNextPoll(kind, ms) {
     if (kind === 'drive') this._nextDriveAt = nowMs() + ms;

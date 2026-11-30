@@ -10,6 +10,7 @@ const uiModel = require('../../core/uiModel');
 const REDRAW_MS = 250;
 const MAX_LOG = 40;
 const DOUBLE_TAP_MS = 300;
+const SPEED_TWEEN_MS = 300;
 
 function loadPrivKeyHex() {
   try {
@@ -98,6 +99,7 @@ Page({
   onUnload() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
+    if (this._speedTweenTimer) clearTimeout(this._speedTweenTimer);
     this._scanSeq = (this._scanSeq || 0) + 1;
     this._link.stopScanNow();
     this._client.stop();
@@ -112,12 +114,64 @@ Page({
 
   render() {
     const model = uiModel.build(this._vstate.get());
+
+    // 速度平滑过渡：300ms 内从旧值插值到目标值
+    this._tweenSpeed(model);
+
     const json = JSON.stringify(model);
     if (json !== this._lastModelJson) {
       this._lastModelJson = json;
       this.setData({ model });
     }
     this.updatePairCountdown();
+  },
+
+  // ── 速度过渡动画 ──────────────────────────────────────────────────
+  _tweenSpeed(model) {
+    if (!model || !model.drive) return;
+    const target = model.drive.speedVal;
+
+    // 无有效速度数据（未连接/未握手），不做过渡
+    if (target === null || target === undefined) {
+      this._speedAnim = null;
+      return;
+    }
+
+    // 首次：直接展示，不做动画
+    if (this._speedAnim === null || this._speedAnim === undefined) {
+      this._speedAnim = { from: target, to: target, startAt: Date.now() };
+      return;
+    }
+
+    // 目标变化 → 从当前显示位置启动新动画
+    if (this._speedAnim.to !== target) {
+      const prog = Math.min(1, (Date.now() - this._speedAnim.startAt) / SPEED_TWEEN_MS);
+      const curDisplay = this._speedAnim.from + (this._speedAnim.to - this._speedAnim.from) * prog;
+      this._speedAnim = {
+        from: Math.round(curDisplay),
+        to: target,
+        startAt: Date.now(),
+      };
+    }
+
+    // 计算当前插值值
+    const elapsed = Date.now() - this._speedAnim.startAt;
+    const t = Math.min(1, elapsed / SPEED_TWEEN_MS);
+    const display = this._speedAnim.from + (this._speedAnim.to - this._speedAnim.from) * t;
+    const displayInt = Math.round(display);
+
+    model.drive.speedText = String(displayInt);
+
+    // 过渡期间用更短间隔（~16ms）调度下一次刷新，保证平滑
+    if (t < 1 && !this._speedTweenTimer) {
+      this._speedTweenTimer = setTimeout(() => {
+        this._speedTweenTimer = null;
+        // 直接再跑一轮 render 逻辑
+        const m = uiModel.build(this._vstate.get());
+        this._tweenSpeed(m);
+        this.setData({ model: m });
+      }, 16);
+    }
   },
 
   // ── 配钥浮层 ──────────────────────────────────────────────────────

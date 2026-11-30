@@ -330,6 +330,57 @@ console.log('5. 会话建立首轮调度');
   ok(client._nextAuxAt - client._nextDriveAt === 300, '辅助首轮晚于 Drive 首轮 300ms');
 }
 
+// ── 6. 轮询响应超时：自适应阈值 + 迟到响应不误伤在途 ─────────────
+console.log('6. 轮询响应超时恢复');
+{
+  const client = new TeslaClient({
+    link: makeFakeLink([]), vstate: new VehicleState(), vin: VIN,
+    privKeyHex: CLIENT_PRIV_HEX, onLog() {}, onEvent() {},
+  });
+  stubSession(client);
+  client._hasSession = true;
+  client._nextAuxAt = 0;
+
+  // 6a. 首次超时：清空在途、放宽阈值、按类别退避
+  client._pollPending = freshPending('drive');
+  client._pollPending.sentAt -= CFG.POLL_RESPONSE_TIMEOUT_MS + 100;
+  client._nextDriveAt = Date.now() + 100000;
+  const beforeBump = client._effectivePollTimeoutMs();
+  client.tick();
+  ok(client._pollPending === null, '超时后清空在途');
+  ok(client.stats.timeouts === 1, 'timeouts 计数 +1');
+  ok(client._effectivePollTimeoutMs() > beforeBump, '超时后阈值放宽');
+  near(client._nextDriveAt, Date.now() + CFG.POLL_RETRY_MS, 120, 'drive 超时后 500ms 重试');
+
+  // 6b. 连续超时阈值封顶，不会无限增长
+  for (let i = 0; i < 10; i++) client._bumpPollTimeout();
+  ok(client._effectivePollTimeoutMs() === CFG.POLL_RESPONSE_TIMEOUT_MAX_MS, '连续超时封顶 MAX');
+
+  // 6c. 迟到响应（request_uuid 不匹配）不能清掉当前在途
+  const pend = freshPending('drive');
+  client._pollPending = pend;
+  const late = fakeEncResponse();
+  late.requestUuid = new Uint8Array(16);
+  late.requestUuid[0] = 0xee; // 与 pend.uuid 不同
+  openQueue = [buildChargeResponse(42, 10)];
+  client._handleEncryptedResponse(late);
+  ok(client._pollPending === pend, '迟到响应不误伤当前在途');
+  ok(client.stats.staleResp === 1, 'staleResp 计数 +1');
+
+  // 6d. 无 request_uuid 时认证失败也保留在途，等超时重试
+  openQueue = [];
+  client._handleEncryptedResponse(fakeEncResponse());
+  ok(client._pollPending === pend, '认证失败保留在途');
+
+  // 6e. 真实响应到达后恢复：清空在途、记录 RTT、复位连续超时倍率
+  pend.sentAt = Date.now() - 800;
+  openQueue = [buildChargeResponse(55, 20)];
+  client._handleEncryptedResponse(fakeEncResponse());
+  ok(client._pollPending === null, '真实响应清空在途');
+  ok(client._pollRttEwma >= 700 && client._pollRttEwma <= 900, 'RTT EWMA 记录成功');
+  ok(client._pollTimeoutBackoff === 1, '成功后连续超时倍率复位');
+}
+
 // ── 汇总 ──────────────────────────────────────────────────────────
 console.log('');
 console.log('M5 自测: ' + passed + ' 通过, ' + failed + ' 失败');
