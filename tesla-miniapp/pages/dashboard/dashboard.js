@@ -407,10 +407,23 @@ Page({
 
   onPairingEvent(ev) {
     switch (ev.phase) {
-      case 'sending':
-        this.setPair({ phase: 'sending', title: '钥匙未配对',
-          sub: '正在向车端发送配钥请求…', sends: ev.sends, maxSends: ev.maxSends });
+      case 'sending': {
+        // 真车不一定回 OPERATIONSTATUS_WAIT（多数车型只在中控弹确认框），
+        // 所以请求发出后就切到「贴卡倒计时」，不能一直停在发送态等回包。
+        if (ev.sends <= 1) {
+          const waitMs = ev.waitMs || config.CFG.PAIR_TAP_WINDOW_MS || 30000;
+          this._pairDeadline = Date.now() + waitMs;
+          this.setPair({
+            phase: 'waiting', title: '请轻点钥匙卡',
+            sub: '把钥匙卡贴到中控台读卡器，再按屏幕提示确认',
+            sends: ev.sends, maxSends: ev.maxSends,
+            countdown: Math.ceil(waitMs / 1000),
+          });
+        } else {
+          this.setPair({ sends: ev.sends, maxSends: ev.maxSends });
+        }
         break;
+      }
       case 'waiting':
         // 车端已受理，等待贴卡确认（倒计时由 render 驱动）
         this._pairDeadline = Date.now() + (ev.waitMs || 0);
@@ -430,7 +443,7 @@ Page({
       case 'roundRestart':
         this._pairDeadline = 0;
         this.setPair({ phase: 'sending', title: '钥匙未配对',
-          sub: '重新向车端发送配钥请求…' });
+          sub: '重新向车端发送配钥请求…', countdown: 0 });
         break;
       default:
         break;

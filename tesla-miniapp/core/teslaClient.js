@@ -369,8 +369,11 @@ class TeslaClient {
     this._nextPairAt = nowMs() + CFG.PAIR_RETRY_MS;
     const body = pb.buildPairingRequest(this._pub, CFG.PAIR_ROLE, CFG.PAIR_FORM_FACTOR);
     this._log('发送 add-key-request #' + this._pairSends + '/' + CFG.PAIR_MAX_SENDS);
+    // 真车不一定回 OPERATIONSTATUS_WAIT（很多车型只在中控弹确认框），
+    // 所以贴卡倒计时从「请求已发出」就开始，不能等 WAIT 回包，否则界面一直停在发送态。
     this._emit({ type: 'pairing', phase: 'sending',
-      sends: this._pairSends, maxSends: CFG.PAIR_MAX_SENDS });
+      sends: this._pairSends, maxSends: CFG.PAIR_MAX_SENDS,
+      waitMs: CFG.PAIR_TAP_WINDOW_MS || CFG.PAIR_WAIT_TIMEOUT_MS });
     this._send(pb.frameOf(body)).catch((e) => this._log('配钥发送失败: ' + e.message));
   }
 

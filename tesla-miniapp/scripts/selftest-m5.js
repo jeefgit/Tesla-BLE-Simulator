@@ -280,6 +280,7 @@ console.log('4. 配钥事件流');
   client._sendPairingRequest();
   let ev = events[events.length - 1];
   ok(ev.type === 'pairing' && ev.phase === 'sending' && ev.sends === 1 && ev.maxSends === CFG.PAIR_MAX_SENDS, 'phase=sending（sends 计数）');
+  ok(ev.waitMs === (CFG.PAIR_TAP_WINDOW_MS || CFG.PAIR_WAIT_TIMEOUT_MS), 'sending 事件带贴卡倒计时时长');
 
   client._onPairingStatus({ opStatus: 1, terminal: false, info: 0 });
   ev = events[events.length - 1];
