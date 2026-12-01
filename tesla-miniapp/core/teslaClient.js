@@ -84,12 +84,14 @@ class TeslaClient {
     this._pollRttEwma = 0;
     this._pollTimeoutBackoff = 1;
     this._nextDriveAt = 0;
-    // 辅助数据批次：每 30s 入队两组——charge+tire、climate+closures。
+    // 高频轮询：drive 必带，closures 搭车——车门/锁止状态因此从 30s 级刷新
+    // 变成 300ms 级（开关门能立刻看到），代价是响应多 ~32B。
+    this._driveKinds = ['drive', 'closures'];
+    // 辅助数据批次：每 30s 一组 charge+tire+climate（慢变量）。
     // 一组 = 一条 GetVehicleData 里带多个子消息，车端一条响应回多个域，
-    // 4 次串行往返因此压成 2 次（请求帧只多 2B/域，响应会变大）。
-    // 默认按 AUX_STAGGER_MS 把两组摊开，避免集中发送长时间阻塞 drive 轮询；
-    // 会话建立后的首轮一次性全部发出，让仪表尽快补齐全量数据。
-    this._auxGroups = [['charge', 'tire'], ['climate', 'closures']];
+    // 原来 4 次串行往返压成 1 次高频 + 1 次低频。
+    // 会话建立后的首轮一次性发出，让仪表尽快补齐全量数据。
+    this._auxGroups = [['charge', 'tire', 'climate']];
     this._auxQueue = []; // [{ kinds:[...], label, notBefore }]
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
@@ -281,7 +283,7 @@ class TeslaClient {
       if (aux) {
         this._sendPoll(aux.kinds);
       } else if (now >= this._nextDriveAt) {
-        this._sendPoll('drive');
+        this._sendPoll(this._driveKinds);
       }
     }
   }
@@ -420,11 +422,13 @@ class TeslaClient {
   }
 
   // ── 加密轮询（drive 高频 + 辅助批次，共用串行化在途保护）───────────
-  // kindOrKinds：'drive' 或域数组（如 ['charge','tire']，一条请求带多个子消息）
+  // kindOrKinds：域数组（如 ['drive','closures']、['charge','tire']），
+  // 一条请求带多个子消息；含 drive 的那条走高频周期，其余走辅助批次周期。
   _sendPoll(kindOrKinds) {
     if (!this._priv) return;
     const kinds = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
     const label = kinds.join('+');
+    const isDrive = kinds.indexOf('drive') >= 0;
     const plain = pb.buildGetVehicleDataAction(kinds);
     const sealed = this._session.sealCommand(plain, sessionCrypto.FLAG_ENCRYPT_RESPONSE);
     if (!sealed) return;
@@ -456,7 +460,7 @@ class TeslaClient {
     this.stats.cmdsSent++;
     // Drive 发送即排下一周期（正常响应到达时会再次重排）；
     // 辅助批次的 30s 周期在入队时已排好，这里不再改动
-    if (label === 'drive') {
+    if (isDrive) {
       this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
     } else {
       this._logAuxFrameSize(label, plain.length, sealed.ciphertext.length, framed.length);
@@ -637,7 +641,7 @@ class TeslaClient {
   // 明文 = 解密后的 CarServer.Response —— 合并多域时叠加的是这一层。
   // drive 是 300ms 一条，按 3s 节流，避免刷掉辅助请求的日志。
   _logRxFrameSize(label, cipherLen, plainLen) {
-    if (label === 'drive') {
+    if (label.indexOf('drive') >= 0) {
       const t = nowMs();
       if (t - this._lastRxLogAt < 3000) return;
       this._lastRxLogAt = t;
@@ -734,9 +738,16 @@ class TeslaClient {
     if (this._pollPending === pending) this._pollPending = null;
     this._notePollRtt(pending.sentAt);
     this.stats.respOk++;
-    if (pending.kind === 'drive') {
+    if (this._isDrivePoll(pending)) {
       this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
     }
+  }
+
+  // 这条命令是否属于高频轮询（含 drive 域）：决定超时/完成时重排 drive 周期
+  _isDrivePoll(pending) {
+    if (!pending) return false;
+    if (pending.kinds) return pending.kinds.indexOf('drive') >= 0;
+    return pending.kind === 'drive';
   }
 
   // 成功响应：记录 RTT 滑动平均并复位连续超时倍率
@@ -749,15 +760,15 @@ class TeslaClient {
     this._pollTimeoutBackoff = 1;
   }
 
-  // 失败重排（drive 独立周期；辅助组放回批次队列稍后重试）
+  // 失败重排（含 drive 的高频组按 drive 周期；辅助组放回批次队列稍后重试）
   // pending 可以是 pending 对象、组数组或旧式 kind 字符串
   _scheduleNextPoll(pending, ms) {
     const kind = typeof pending === 'string' ? pending : (pending && pending.kind);
-    if (!kind || kind === 'drive') {
+    const kinds = (pending && pending.kinds) || (kind ? [kind] : ['drive']);
+    if (!kind || kinds.indexOf('drive') >= 0) {
       this._nextDriveAt = nowMs() + ms;
       return;
     }
-    const kinds = (pending && pending.kinds) || [kind];
     this._requeueAux(kinds, ms);
   }
 
