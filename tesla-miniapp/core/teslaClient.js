@@ -84,13 +84,18 @@ class TeslaClient {
     this._pollRttEwma = 0;
     this._pollTimeoutBackoff = 1;
     this._nextDriveAt = 0;
-    // 辅助数据批次：每 30s 入队 charge/climate/closures/tire，
-    // 默认按 AUX_STAGGER_MS 摊开发送，避免 4 条串行长时间阻塞 drive 轮询；
+    // 辅助数据批次：每 30s 入队两组——charge+tire、climate+closures。
+    // 一组 = 一条 GetVehicleData 里带多个子消息，车端一条响应回多个域，
+    // 4 次串行往返因此压成 2 次（请求帧只多 2B/域，响应会变大）。
+    // 默认按 AUX_STAGGER_MS 把两组摊开，避免集中发送长时间阻塞 drive 轮询；
     // 会话建立后的首轮一次性全部发出，让仪表尽快补齐全量数据。
-    this._auxKinds = ['charge', 'climate', 'closures', 'tire'];
-    this._auxQueue = []; // [{ kind, notBefore }]
+    this._auxGroups = [['charge', 'tire'], ['climate', 'closures']];
+    this._auxQueue = []; // [{ kinds:[...], label, notBefore }]
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
+    this._auxFrameBytes = 0; // 本批辅助请求帧字节累计（调试：评估合并请求的体积）
+    this._rxFrameLen = 0; // 最近一帧接收帧长（含 2B 前缀），调试用
+    this._lastRxLogAt = 0; // drive 响应体积日志节流
 
     this._notPaired = false;
     this._pairSends = 0;
@@ -156,6 +161,7 @@ class TeslaClient {
     this._auxQueue = [];
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
+    this._auxFrameBytes = 0;
     this._notPaired = false;
     this._pairSends = 0;
     this._pairWaitNfc = false;
@@ -257,23 +263,23 @@ class TeslaClient {
     // 阈值随实测 RTT 和连续超时自适应：链路慢时自动放宽，避免每条响应都晚于
     // 固定 1.5s 而永远被丢弃；链路恢复后 EWMA 会慢慢收敛回基准值。
     if (this._pollPending && now - this._pollPending.sentAt > this._effectivePollTimeoutMs()) {
-      const kind = this._pollPending.kind;
+      const pending = this._pollPending;
       this._pollPending = null;
       this.stats.timeouts++;
       this._bumpPollTimeout();
-      this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
+      this._scheduleNextPoll(pending, CFG.POLL_RETRY_MS);
       this._logThrottled('轮询响应超时（' + this.stats.timeouts + ' 次，下次阈值 '
         + Math.round(this._effectivePollTimeoutMs()) + 'ms）', 3000);
     }
     if (!this._pollPending) {
-      // 辅助批次到点：一次性入队所有辅助类别
+      // 辅助批次到点：一次性入队所有辅助组
       if (this._auxQueue.length === 0 && this._nextAuxAt && now >= this._nextAuxAt) {
         this._startAuxBatch(now);
       }
-      // 优先连续排空辅助批次（类别之间不等待 30s），排空后恢复 Drive 高频轮询
+      // 优先连续排空辅助批次（组之间不等待 30s），排空后恢复 Drive 高频轮询
       const aux = this._takeAuxJob(now);
       if (aux) {
-        this._sendPoll(aux.kind);
+        this._sendPoll(aux.kinds);
       } else if (now >= this._nextDriveAt) {
         this._sendPoll('drive');
       }
@@ -281,19 +287,21 @@ class TeslaClient {
   }
 
   // ── 辅助批次调度 ──────────────────────────────────────────────────
-  // 批次启动：首轮全部立即入队；之后按 AUX_STAGGER_MS 把 4 类摊到 30s 内
+  // 批次启动：首轮全部立即入队；之后按 AUX_STAGGER_MS 把各组摊到 30s 内
   _startAuxBatch(now) {
     const stagger = CFG.AUX_STAGGER_MS
-      || Math.round(CFG.AUX_POLL_INTERVAL_MS / this._auxKinds.length);
+      || Math.round(CFG.AUX_POLL_INTERVAL_MS / this._auxGroups.length);
     const immediate = this._auxFirstBatch;
     this._auxFirstBatch = false;
-    this._auxQueue = this._auxKinds.map((kind, i) => ({
-      kind: kind,
+    this._auxFrameBytes = 0;
+    this._auxQueue = this._auxGroups.map((kinds, i) => ({
+      kinds: kinds,
+      label: kinds.join('+'),
       notBefore: immediate ? 0 : now + i * stagger,
     }));
     this._nextAuxAt = now + CFG.AUX_POLL_INTERVAL_MS;
-    this._log('辅助批次: ' + this._auxKinds.join(' / ')
-      + (immediate ? '（首轮立即）' : '（每 ' + stagger + 'ms 一类）'));
+    this._log('辅助批次: ' + this._auxGroups.map(function (g) { return g.join('+'); }).join(' / ')
+      + (immediate ? '（首轮立即）' : '（每 ' + stagger + 'ms 一组）'));
   }
 
   // 取出一个已到发送时间的辅助任务；失败重排的任务按 notBefore 延后
@@ -305,12 +313,17 @@ class TeslaClient {
     return job;
   }
 
-  // 辅助类别失败：排到队尾，稍后重试（不影响同批次其他类别）
-  _requeueAux(kind, delayMs) {
+  // 辅助组失败：排到队尾，稍后重试（不影响同批次其他组）
+  _requeueAux(kinds, delayMs) {
+    const label = kinds.join('+');
     for (let i = 0; i < this._auxQueue.length; i++) {
-      if (this._auxQueue[i].kind === kind) return;
+      if (this._auxQueue[i].label === label) return;
     }
-    this._auxQueue.push({ kind: kind, notBefore: nowMs() + (delayMs || CFG.POLL_RETRY_MS) });
+    this._auxQueue.push({
+      kinds: kinds,
+      label: label,
+      notBefore: nowMs() + (delayMs || CFG.POLL_RETRY_MS),
+    });
   }
 
   // ── 握手 ──────────────────────────────────────────────────────────
@@ -407,9 +420,12 @@ class TeslaClient {
   }
 
   // ── 加密轮询（drive 高频 + 辅助批次，共用串行化在途保护）───────────
-  _sendPoll(kind) {
+  // kindOrKinds：'drive' 或域数组（如 ['charge','tire']，一条请求带多个子消息）
+  _sendPoll(kindOrKinds) {
     if (!this._priv) return;
-    const plain = pb.buildGetVehicleDataAction(kind);
+    const kinds = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
+    const label = kinds.join('+');
+    const plain = pb.buildGetVehicleDataAction(kinds);
     const sealed = this._session.sealCommand(plain, sessionCrypto.FLAG_ENCRYPT_RESPONSE);
     if (!sealed) return;
     const uuid = sessionCrypto.fillRandom(16);
@@ -429,33 +445,58 @@ class TeslaClient {
       reqTag: sealed.tag,
       counter: sealed.counter,
       uuid: uuid,
-      kind: kind,
+      kind: label,
+      kinds: kinds,
       sentAt: nowMs(),
     };
+    const framed = pb.frameOf(body);
+    this._lastTxFrameLen = framed.length;
+    this._lastTxKind = label;
     this._pollPending = pending;
     this.stats.cmdsSent++;
     // Drive 发送即排下一周期（正常响应到达时会再次重排）；
     // 辅助批次的 30s 周期在入队时已排好，这里不再改动
-    if (kind === 'drive') {
+    if (label === 'drive') {
       this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
     } else {
-      this._log('辅助轮询: ' + kind);
+      this._logAuxFrameSize(label, plain.length, sealed.ciphertext.length, framed.length);
     }
-    this._send(pb.frameOf(body)).then(() => {
+    this._send(framed).then(() => {
       // 分片写入可能耗时，写完后重新起算响应等待，避免把发送时间算进超时
       if (this._pollPending === pending) pending.sentAt = nowMs();
     }).catch((e) => {
       // 只清理自己这条命令：若已超时并发出下一条，不能误清新命令的 pending
       if (this._pollPending === pending) {
         this._pollPending = null;
-        this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
+        this._scheduleNextPoll(pending, CFG.POLL_RETRY_MS);
       }
       this._log('轮询发送失败: ' + e.message);
     });
   }
 
+  // 调试：打印单条辅助请求的字节数，用于判断多条请求合并后是否还装得进一个 MTU 分片。
+  // 帧长 = 2B 长度前缀 + RoutableMessage（含签名、公钥、uuid），
+  // 分片大小 = 链路 MTU-3（BleLink.chunkSize），帧长 ≤ 分片大小即一次写入完成。
+  // 「本批累计」是各帧之和，作为合并后体积的上界（合并只省外层信封，不省这些内容）。
+  _logAuxFrameSize(kind, plainLen, cipherLen, frameLen) {
+    this._auxFrameBytes += frameLen;
+    const chunk = (this._link && this._link.chunkSize) || 0;
+    let msg = '辅助轮询: ' + kind + ' 明文 ' + plainLen + 'B → 密文 ' + cipherLen
+      + 'B → 帧 ' + frameLen + 'B';
+    if (chunk > 0) {
+      msg += frameLen <= chunk
+        ? '（分片 ' + chunk + 'B，1 包，余量 ' + (chunk - frameLen) + 'B）'
+        : '（分片 ' + chunk + 'B，' + Math.ceil(frameLen / chunk) + ' 包，超出 '
+          + (frameLen - chunk) + 'B）';
+    }
+    msg += '；本批累计 ' + this._auxFrameBytes + 'B';
+    this._log(msg);
+  }
+
   // ── 加密帧处理 ────────────────────────────────────────────────────
   _handleEncFrame(frame) {
+    // 帧长 = RoutableMessage + 2B 长度前缀（解析器已剥掉前缀），供响应体积日志使用
+    this._rxFrameLen = frame.length + 2;
     const rm = pb.parseRoutable(frame);
     if (!rm) {
       this.stats.dropped++;
@@ -508,7 +549,13 @@ class TeslaClient {
         return;
       }
       const pending = this._pollPending;
-      if (pending) this._completePoll(pending);
+      if (pending) {
+        this._completePoll(pending);
+        // 老固件：payload 就是明文 CarServer.Response，密文长度即明文长度
+        this._logRxFrameSize(pending.kind, rm.ciphertext.length, rm.ciphertext.length);
+      } else {
+        this._logRxFrameSize('未匹配', rm.ciphertext.length, rm.ciphertext.length);
+      }
       this._applyVehicleData(rm.ciphertext);
     }
   }
@@ -532,7 +579,7 @@ class TeslaClient {
 
   _handleFault(fault) {
     this._logFault(fault, '命令');
-    const kind = this._pollPending ? this._pollPending.kind : 'drive';
+    const pending = this._pollPending;
     this._pollPending = null;
     if (fault === FAULT_UNKNOWN_KEY_ID || fault === FAULT_INACTIVE_KEY) {
       // 会话中途钥匙被移除等；进入配钥流程
@@ -550,7 +597,7 @@ class TeslaClient {
       this._emit({ type: 'session', ok: false, reason: FAULT_NAMES[fault] || ('fault=' + fault) });
       return;
     }
-    this._scheduleNextPoll(kind, CFG.POLL_RETRY_MS);
+    this._scheduleNextPoll(pending, CFG.POLL_RETRY_MS);
     this._emit({ type: 'fault', fault });
   }
 
@@ -581,7 +628,31 @@ class TeslaClient {
       return;
     }
     this._completePoll(pending);
+    this._logRxFrameSize(pending.kind, rm.ciphertext.length, plain.length);
     this._applyVehicleData(plain);
+  }
+
+  // 调试：打印收到的响应字节数，用于判断合并多条请求后响应是否超 MTU（车端会回 fault=25）。
+  // 帧长 = RoutableMessage + 2B 长度前缀；密文 = body 里的 payload 字段；
+  // 明文 = 解密后的 CarServer.Response —— 合并多域时叠加的是这一层。
+  // drive 是 300ms 一条，按 3s 节流，避免刷掉辅助请求的日志。
+  _logRxFrameSize(label, cipherLen, plainLen) {
+    if (label === 'drive') {
+      const t = nowMs();
+      if (t - this._lastRxLogAt < 3000) return;
+      this._lastRxLogAt = t;
+    }
+    const frameLen = this._rxFrameLen || 0;
+    const chunk = (this._link && this._link.chunkSize) || 0;
+    let msg = '响应 ' + label + ': 帧 ' + frameLen + 'B（密文 ' + cipherLen
+      + 'B） → 明文 ' + plainLen + 'B';
+    if (chunk > 0) {
+      msg += frameLen <= chunk
+        ? '（分片 ' + chunk + 'B，1 包，余量 ' + (chunk - frameLen) + 'B）'
+        : '（分片 ' + chunk + 'B，' + Math.ceil(frameLen / chunk) + ' 包，超出 '
+          + (frameLen - chunk) + 'B）';
+    }
+    this._log(msg);
   }
 
   // ── 明文 CarServer.Response → 车辆状态 ───────────────────────────
@@ -678,10 +749,16 @@ class TeslaClient {
     this._pollTimeoutBackoff = 1;
   }
 
-  // 失败重排（drive 独立周期；辅助类别放回批次队列稍后重试）
-  _scheduleNextPoll(kind, ms) {
-    if (kind === 'drive') this._nextDriveAt = nowMs() + ms;
-    else this._requeueAux(kind, ms);
+  // 失败重排（drive 独立周期；辅助组放回批次队列稍后重试）
+  // pending 可以是 pending 对象、组数组或旧式 kind 字符串
+  _scheduleNextPoll(pending, ms) {
+    const kind = typeof pending === 'string' ? pending : (pending && pending.kind);
+    if (!kind || kind === 'drive') {
+      this._nextDriveAt = nowMs() + ms;
+      return;
+    }
+    const kinds = (pending && pending.kinds) || [kind];
+    this._requeueAux(kinds, ms);
   }
 
   _send(framed) {
@@ -701,7 +778,8 @@ class TeslaClient {
   _logFault(fault, prefix) {
     const name = FAULT_NAMES[fault] || ('fault=' + fault);
     if (fault === FAULT_RESPONSE_MTU_EXCEEDED) {
-      this._logThrottled(prefix + ' fault=25 响应超过 MTU（检查连接 MTU 或减少请求字段）', 5000);
+      this._logThrottled(prefix + ' fault=25 响应超过 MTU（上次请求 ' + (this._lastTxKind || '-')
+        + ' 帧 ' + (this._lastTxFrameLen || 0) + 'B；检查连接 MTU 或减少请求字段）', 5000);
       return;
     }
     this._log(prefix + ' fault=' + fault + ' (' + name + ')');

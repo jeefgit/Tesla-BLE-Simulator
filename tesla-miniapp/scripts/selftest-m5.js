@@ -1,4 +1,4 @@
-// M5 自测：辅助轮询调度（每 30s 整批连续抓取 charge/climate/closures/tire）
+// M5 自测：辅助轮询调度（每 30s 整批连续抓取两组：charge+tire / climate+closures）
 //        + CarServer 五类状态解码入 vstate + UI 模型（ETA/门/胎压/温度）+ 配钥事件流
 // 运行：node scripts/selftest-m5.js
 'use strict';
@@ -117,7 +117,8 @@ function freshPending(kind) {
   tagSeq++;
   const tag = new Uint8Array(16);
   tag[0] = tagSeq & 0xff;
-  return { reqTag: tag, counter: 1, uuid: new Uint8Array(16), kind: kind, sentAt: Date.now() };
+  return { reqTag: tag, counter: 1, uuid: new Uint8Array(16), kind: kind,
+    kinds: kind.split('+'), sentAt: Date.now() };
 }
 
 // ── 1. 辅助轮询调度：30s 整批、批内连续、失败退避 ─────────────────
@@ -143,30 +144,31 @@ const vstate = new VehicleState();
   client.tick();
   ok(sent.length === 1, '在途未清空时不发新命令（串行化）');
 
-  // 1b. 辅助类别在途超时 → 放回批次队尾，500ms 后重试（不再推迟整批 30s）
-  client._pollPending = freshPending('charge');
+  // 1b. 辅助组在途超时 → 放回批次队尾，500ms 后重试（不再推迟整批 30s）
+  client._pollPending = freshPending('charge+tire');
   client._pollPending.sentAt -= CFG.POLL_RESPONSE_TIMEOUT_MS + 100;
   client._nextDriveAt = Date.now() + 100000;
   client.tick();
   ok(client._pollPending === null, '超时后清空在途');
-  ok(client._auxQueue.length === 1 && client._auxQueue[0].kind === 'charge', '超时的 charge 回到批次队列');
-  near(client._auxQueue[0].notBefore, Date.now() + CFG.POLL_RETRY_MS, 120, 'charge 重试 notBefore = now+500ms');
+  ok(client._auxQueue.length === 1 && client._auxQueue[0].label === 'charge+tire', '超时的 charge+tire 回到批次队列');
+  near(client._auxQueue[0].notBefore, Date.now() + CFG.POLL_RETRY_MS, 120, 'charge+tire 重试 notBefore = now+500ms');
   ok(sent.length === 1, '退避期内不发新帧');
 
-  // 1c. 批次到点：charge → climate → closures → tire 连续发送，中间不等待 30s
+  // 1c. 批次到点：charge+tire → climate+closures 连续发送，中间不等待 30s
   client._auxQueue = [];
   client._nextAuxAt = Date.now() - 1;
   client.tick();
-  ok(client._pollPending && client._pollPending.kind === 'charge', '批次首个类别 charge');
+  ok(client._pollPending && client._pollPending.kind === 'charge+tire', '批次首个组 charge+tire');
   near(client._nextAuxAt, Date.now() + CFG.AUX_POLL_INTERVAL_MS, 120, '批次周期 = now+30s');
   const seq = [client._pollPending.kind];
-  for (let i = 0; i < 3; i++) {
-    client._pollPending = null; // 模拟响应到达清空，下一 tick 立即发同批下一类别
+  for (let i = 0; i < 1; i++) {
+    client._pollPending = null; // 模拟响应到达清空，下一 tick 立即发同批下一组
     client.tick();
-    ok(client._pollPending && client._pollPending.kind !== 'drive', '同批类别立即发出');
+    ok(client._pollPending && client._pollPending.kind !== 'drive', '同批组立即发出');
     seq.push(client._pollPending.kind);
   }
-  ok(seq.join(',') === 'charge,climate,closures,tire', '批内顺序 charge→climate→closures→tire (实际 ' + seq.join(',') + ')');
+  ok(seq.join(',') === 'charge+tire,climate+closures',
+    '批内顺序 charge+tire→climate+closures (实际 ' + seq.join(',') + ')');
   client._pollPending = null;
   client.tick();
   ok(!client._pollPending, '批次排空后不会重复立即抓取');
