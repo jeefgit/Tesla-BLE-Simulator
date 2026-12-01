@@ -91,7 +91,7 @@ class TeslaClient {
     // 一组 = 一条 GetVehicleData 里带多个子消息，车端一条响应回多个域，
     // 原来 4 次串行往返压成 1 次高频 + 1 次低频。
     // 会话建立后的首轮一次性发出，让仪表尽快补齐全量数据。
-    this._auxGroups = [['charge', 'tire', 'climate'], ['location']];
+    this._auxGroups = [['charge', 'tire'], ['location','climate']];
     this._auxQueue = []; // [{ kinds:[...], label, notBefore }]
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
