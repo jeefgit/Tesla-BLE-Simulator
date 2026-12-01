@@ -134,7 +134,7 @@ class PbReader {
     if (tag === null) { this._o = save; return null; }
     const field = tag >>> 3;
     const wire = tag & 7;
-    if (field === 0 || wire === WIRE_FIXED64) return null; // FIXED64 不支持，视为损坏
+    if (field === 0) return null;
     return { field, wire };
   }
 
@@ -185,11 +185,23 @@ class PbReader {
     return Number(BigInt.asIntN(32, v));
   }
 
+  // 跳过 varint 字段：不关心数值，只按 7bit 连续位推进。
+  // 负 int32/int64 在 protobuf 里是 64bit 符号扩展的 10 字节 varint，
+  // 不能走 _varint()（有 49bit 位宽上限，会误判为坏帧）。
+  _skipVarint() {
+    for (let i = 0; i < 10; i++) {
+      if (this._o >= this._b.length) return false;
+      if ((this._b[this._o++] & 0x80) === 0) return true;
+    }
+    return false;
+  }
+
   skip(wire) {
-    if (wire === WIRE_VARINT) return this.readVarint() !== null;
+    if (wire === WIRE_VARINT) return this._skipVarint();
+    if (wire === WIRE_FIXED64) return this._o + 8 <= this._b.length && ((this._o += 8), true);
     if (wire === WIRE_FIXED32) return this._o + 4 <= this._b.length && ((this._o += 4), true);
     if (wire === WIRE_LEN) return this.readBytes() !== null;
-    return false; // FIXED64 及组已由 next() 拦截
+    return false; // 组（3/4）不支持
   }
 }
 

@@ -198,20 +198,21 @@ function parseChargingState(bytes) {
 }
 
 // ClimateState：inside_temp_celsius=101，outside_temp_celsius=102（float）
+// 容错：未知字段跳过失败时保留已解析的温度，避免整条气候状态被判坏（温度全掉成 --）
 function parseClimateState(bytes) {
   const out = {};
   const r = new PbReader(bytes);
   while (!r.atEnd()) {
     const h = r.next();
-    if (!h) return null;
+    if (!h) break;
     if (h.field === 101 && h.wire === 5) {
       out.insideTemp = r.readFloat32();
-      if (out.insideTemp === null) return null;
+      if (out.insideTemp === null) { delete out.insideTemp; break; }
     } else if (h.field === 102 && h.wire === 5) {
       out.outsideTemp = r.readFloat32();
-      if (out.outsideTemp === null) return null;
+      if (out.outsideTemp === null) { delete out.outsideTemp; break; }
     } else if (!r.skip(h.wire)) {
-      return null;
+      break;
     }
   }
   return out;

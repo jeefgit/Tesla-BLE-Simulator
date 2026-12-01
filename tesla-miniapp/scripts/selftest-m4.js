@@ -337,6 +337,10 @@ console.log('5. CarServer.Response 解码');
   ok(vd.charge && vd.charge.charging === true, 'charge.charging=true (Charging=5)');
   ok(vd.charge && vd.charge.soc === 80, 'charge.soc=80');
   ok(vd.charge && Math.abs(vd.charge.rangeMiles - 150.5) < 0.01, 'charge.rangeMiles=150.5');
+  // 真车 ClimateState 含负数 int32（left_temp_direction=-1，10 字节 varint）
+  // 与未知 fixed64 字段，两者都必须能跳过，否则整条气候状态会被判坏
+  ok(vd.climate && Math.abs(vd.climate.insideTemp - 21.5) < 0.01, 'climate.insideTemp=21.5');
+  ok(vd.climate && Math.abs(vd.climate.outsideTemp - 18.2) < 0.01, 'climate.outsideTemp=18.2');
 }
 
 // ── 6. 配钥请求构造 ───────────────────────────────────────────────
@@ -364,6 +368,25 @@ console.log('6. add-key-request 构造');
 }
 
 // ── 辅助：构造测试 CarServer.Response ─────────────────────────────
+// 负 int32 在 protobuf 里是 64bit 符号扩展的 10 字节 varint（真车实际编码）
+function putNegInt32(w, field, value) {
+  w._tag(field, 0);
+  let v = BigInt.asUintN(64, BigInt(value));
+  for (;;) {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v > 0n) b |= 0x80;
+    w._byte(b);
+    if (v === 0n) break;
+  }
+}
+
+// 未知 fixed64（wire=1）字段：真车消息里可能出现，解析时应能跳过
+function putFixed64(w, field, value) {
+  w._tag(field, 1);
+  for (let i = 0; i < 8; i++) w._byte(Number((BigInt(value) >> BigInt(i * 8)) & 0xffn));
+}
+
 function buildTestCarServerResponse() {
   // DriveState{shift_state=1{5:Charging?'D'=5}, power=103=-10, speed_float=106=60mph}
   const shift = new pb.PbWriter();
@@ -381,9 +404,17 @@ function buildTestCarServerResponse() {
   dv.setFloat32(0, 150.5, true);
   charge.putFloat32(111, 150.5); // battery_range miles
   charge.putVarint(114, 80);
-  // VehicleData{charge_state=3, drive_state=5}
+  // ClimateState{inside_temp=101=21.5, outside_temp=102=18.2,
+  //              left_temp_direction=105=-1, 未知 fixed64 字段=200}
+  const climate = new pb.PbWriter();
+  climate.putFloat32(101, 21.5);
+  climate.putFloat32(102, 18.2);
+  putNegInt32(climate, 105, -1);
+  putFixed64(climate, 200, 0);
+  // VehicleData{charge_state=3, climate_state=4, drive_state=5}
   const vd = new pb.PbWriter();
   vd.putMessage(3, charge);
+  vd.putMessage(4, climate);
   vd.putMessage(5, drive);
   // Response{vehicleData=2}
   const resp = new pb.PbWriter();
