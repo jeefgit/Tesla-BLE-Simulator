@@ -3,7 +3,7 @@
 
 const { CFG } = require('../config/index');
 
-const GROUPS = ['drive', 'battery', 'gear', 'doors', 'charge', 'climate', 'tpms'];
+const GROUPS = ['drive', 'battery', 'gear', 'doors', 'charge', 'climate', 'tpms', 'location'];
 
 class VehicleState {
   constructor() {
@@ -18,6 +18,7 @@ class VehicleState {
       charging: null, chargePowerKw: null,
       insideTemp: null, outsideTemp: null,
       tpms: [null, null, null, null],
+      latitude: null, longitude: null,
     };
     this._ts = {};
   }
@@ -77,6 +78,7 @@ class VehicleState {
       charging: 'charge', chargePowerKw: 'charge',
       insideTemp: 'climate', outsideTemp: 'climate',
       tpms: 'tpms',
+      latitude: 'location', longitude: 'location',
     };
     let touched = false;
     for (const key in groupMap) {

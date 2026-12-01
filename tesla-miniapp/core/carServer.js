@@ -9,6 +9,7 @@ const { PbReader } = require('./pbCodec');
 const F_CHARGE = 3;
 const F_CLIMATE = 4;
 const F_DRIVE = 5;
+const F_LOCATION = 8;
 const F_CLOSURES = 9;
 const F_TIRE = 19;
 
@@ -74,6 +75,8 @@ function parseVehicleData(bytes) {
       vd.climate = parseClimateState(d);
     } else if (h.field === F_DRIVE && d) {
       vd.drive = parseDriveState(d);
+    } else if (h.field === F_LOCATION && d) {
+      vd.location = parseLocationState(d);
     } else if (h.field === F_CLOSURES && d) {
       vd.closures = parseClosuresState(d);
     } else if (h.field === F_TIRE && d) {
@@ -264,6 +267,27 @@ function parseTirePressureState(bytes) {
     }
   }
   if (tp[0] !== null || tp[1] !== null || tp[2] !== null || tp[3] !== null) out.tpms = tp;
+  return out;
+}
+
+// LocationState：latitude=101，longitude=102（float，WGS84 或 GCJ 取决于车型）
+// 容错：未知字段跳过失败时保留已解析的坐标，避免整条位置状态被判坏
+function parseLocationState(bytes) {
+  const out = {};
+  const r = new PbReader(bytes);
+  while (!r.atEnd()) {
+    const h = r.next();
+    if (!h) break;
+    if (h.field === 101 && h.wire === 5) {
+      out.latitude = r.readFloat32();
+      if (out.latitude === null) { delete out.latitude; break; }
+    } else if (h.field === 102 && h.wire === 5) {
+      out.longitude = r.readFloat32();
+      if (out.longitude === null) { delete out.longitude; break; }
+    } else if (!r.skip(h.wire)) {
+      break;
+    }
+  }
   return out;
 }
 

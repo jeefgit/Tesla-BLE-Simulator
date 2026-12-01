@@ -8,7 +8,7 @@ App({
     this.globalData._appCleanups = [];
   },
 
-  // 小程序切后台：断开 BLE、停止定位，避免手机持续耗电
+  // 小程序切后台：断开 BLE，避免手机持续耗电（位置由车机 BLE LocationState 主动获取，不再持续定位）
   onHide() {
     const list = this.globalData._appCleanups || [];
     for (let i = 0; i < list.length; i++) {
@@ -17,7 +17,7 @@ App({
   },
 
   // 小程序恢复前台：空实现即可
-  // 页面 onShow 会重新 startLocation，BleLink 有自动重连机制
+  // BleLink 有自动重连机制，位置数据随 BLE 轮询自动恢复
   onShow() {},
 
   // 未捕获异常 / Promise 拒绝统一打印，便于在控制台定位

@@ -156,19 +156,28 @@ const vstate = new VehicleState();
   near(client._auxQueue[0].notBefore, Date.now() + CFG.POLL_RETRY_MS, 120, 'charge+tire+climate 重试 notBefore = now+500ms');
   ok(sent.length === 1, '退避期内不发新帧');
 
-  // 1c. 批次到点：单组 charge+tire+climate 一次发完
+  // 1c. 批次到点：两组连续发出（charge+tire+climate → location）
   client._auxQueue = [];
   client._nextAuxAt = Date.now() - 1;
   client.tick();
-  ok(client._pollPending && client._pollPending.kind === 'charge+tire+climate', '批次组 charge+tire+climate');
-  ok(client._pollPending.kinds.length === 3, '辅助请求带 3 个域');
+  ok(client._pollPending && client._pollPending.kind === 'charge+tire+climate', '批次首组 charge+tire+climate');
+  ok(client._pollPending.kinds.length === 3, 'charge+tire+climate 带 3 个域');
   near(client._nextAuxAt, Date.now() + CFG.AUX_POLL_INTERVAL_MS, 120, '批次周期 = now+30s');
+  ok(client._auxQueue.length === 1 && client._auxQueue[0].label === 'location',
+    'charge+tire+climate 发出后队列剩 location');
+
+  // 1c2. 第一组发完 → 立即发第二组 location（批次内连续）
   client._pollPending = null;
   client.tick();
-  ok(!client._pollPending, '批次排空后不会重复立即抓取');
+  ok(client._pollPending && client._pollPending.kind === 'location', '批次二组 location');
+
+  // 1c3. location 发完 → 队列排空，不立即重排批次
+  client._pollPending = null;
+  client.tick();
+  ok(!client._pollPending, '两组排空后不会重复立即抓取');
   near(client._nextAuxAt, Date.now() + CFG.AUX_POLL_INTERVAL_MS, 120, '辅助数据每 30s 重新整批抓取');
 
-  // 1d. 批次排空后 Drive 恢复正常调度
+  // 1d. 批次全部排空后 Drive 恢复正常调度
   client._nextDriveAt = Date.now() - 1;
   client.tick();
   ok(client._pollPending && client._pollPending.kind === 'drive+closures', '批次排空后 drive+closures 恢复发送');

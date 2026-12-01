@@ -467,13 +467,15 @@ function buildHandshakeRequest(pub, routing, challenge) {
 
 // ── GetVehicleData 加密命令（TeslaCrypto.cpp buildGetVehicleData）──
 // req: { kind, epoch, nonce, counter, expiresAt, tag, routing, pub, flags, uuid }
-// kind: 'drive' | 'charge' | 'climate' | 'closures' | 'tire'
+// kind: 'drive' | 'charge' | 'climate' | 'closures' | 'tire' | 'location'
 //       也接受数组（如 ['charge','tire']）：一条请求里带多个子消息，车端一条响应回多个域
 // plain: 明文 CarServer.Action（供会话层加密）；body: 完整 RoutableMessage
 function buildGetVehicleDataAction(kindOrKinds) {
   const kinds = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
   const gvd = new PbWriter();
-  const map = { drive: 4, charge: 2, climate: 3, closures: 8, tire: 14 };
+  // GetVehicleData 子消息字段号（car_server.proto）：
+  // charge=2 climate=3 drive=4 location=7 closures=8 tire=14
+  const map = { drive: 4, charge: 2, climate: 3, location: 7, closures: 8, tire: 14 };
   for (let i = 0; i < kinds.length; i++) gvd.putEmptyMessage(map[kinds[i]]);
 
   const va = new PbWriter();
