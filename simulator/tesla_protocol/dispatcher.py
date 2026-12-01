@@ -129,6 +129,7 @@ class Dispatcher:
                 "getDriveState",
                 "getClosuresState",
                 "getTirePressureState",
+                "getLocationState",
             }
 
         resp = car_server_pb2.Response()
@@ -148,7 +149,7 @@ class Dispatcher:
         if "getTirePressureState" in want:
             self._fill_tire_pressure_state(vd.tire_pressure_state, data, now)
         if "getLocationState" in want:
-            self._fill_location_state(vd.location_state, now)
+            self._fill_location_state(vd.location_state, data, now)
 
         return DispatchResult(resp.SerializeToString())
 
@@ -449,10 +450,46 @@ class Dispatcher:
         tp.tpms_pressure_rr = float(data.get("tpms_rr", 0.0))
         tp.timestamp.seconds = now
 
-    def _fill_location_state(self, ls, now: int) -> None:
-        ls.latitude = 0.0
-        ls.longitude = 0.0
-        ls.heading = 0
+    def _fill_location_state(self, ls, data: dict, now: int) -> None:
+        latitude = float(data.get("latitude", 0.0))
+        longitude = float(data.get("longitude", 0.0))
+        heading = int(data.get("heading", 0))
+
+        ls.latitude = latitude
+        ls.longitude = longitude
+        ls.heading = heading
+        ls.gps_as_of = int(data.get("gps_as_of") or now)
+
+        ls.native_location_supported = bool(
+            data.get("native_location_supported", True)
+        )
+        ls.native_latitude = float(data.get("native_latitude", latitude))
+        ls.native_longitude = float(data.get("native_longitude", longitude))
+        self._set_variant(
+            ls.native_type,
+            str(data.get("native_type", "GCJ")),
+            "WGS",
+        )
+        ls.corrected_latitude = float(
+            data.get("corrected_latitude", latitude)
+        )
+        ls.corrected_longitude = float(
+            data.get("corrected_longitude", longitude)
+        )
+
+        ls.homelink_nearby = bool(data.get("homelink_nearby", False))
+        ls.location_name = str(data.get("location_name", ""))
+        ls.geo_latitude = float(data.get("geo_latitude", latitude))
+        ls.geo_longitude = float(data.get("geo_longitude", longitude))
+        ls.geo_heading = float(data.get("geo_heading", heading))
+        ls.geo_elevation = float(data.get("geo_elevation", 0.0))
+        ls.geo_accuracy = float(data.get("geo_accuracy", 0.0))
+        ls.estimated_gps_valid = bool(
+            data.get("estimated_gps_valid", True)
+        )
+        ls.estimated_to_raw_distance = float(
+            data.get("estimated_to_raw_distance", 0.0)
+        )
         ls.timestamp.seconds = now
 
     def _handle_charge_start_stop(self, action) -> DispatchResult:
