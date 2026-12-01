@@ -18,7 +18,7 @@ class VehicleState {
       charging: null, chargePowerKw: null,
       insideTemp: null, outsideTemp: null,
       tpms: [null, null, null, null],
-      latitude: null, longitude: null,
+      latitude: null, longitude: null, locationName: null,
     };
     this._ts = {};
   }
@@ -78,7 +78,7 @@ class VehicleState {
       charging: 'charge', chargePowerKw: 'charge',
       insideTemp: 'climate', outsideTemp: 'climate',
       tpms: 'tpms',
-      latitude: 'location', longitude: 'location',
+      latitude: 'location', longitude: 'location', locationName: 'location',
     };
     let touched = false;
     for (const key in groupMap) {

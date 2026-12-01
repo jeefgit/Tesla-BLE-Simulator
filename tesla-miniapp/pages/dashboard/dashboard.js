@@ -57,35 +57,10 @@ function formatScanDevice(d) {
 }
 
 // ── 当前位置 ──────────────────────────────────────────────────────
-const MAP_GEOCODER_URL = 'https://apis.map.qq.com/ws/geocoder/v1/';
-const GEO_MIN_INTERVAL_MS = 30000;  // 两次请求的最小间隔（定位回调是秒级的）
-const GEO_MIN_MOVE_M = 200;         // 移动超过该距离才重新解析地址
-const GEO_REFRESH_MS = 300000;      // 静止时最长缓存 5 分钟
-const GEO_QUOTA_RETRY_MS = 1800000; // 额度受限后冷却 30 分钟再自动重试（Key 恢复后无需等次日）
-const STORAGE_GEO_QUOTA = 'geoQuotaAt'; // 额度受限的时间戳
-
-function loadMapKey() {
-  try {
-    const secret = require('../../config/secret.js');
-    return String(secret.MAP_KEY || '').trim();
-  } catch (e) {
-    return '';
-  }
-}
-
+// 位置名称由车机 LocationState.location_name 直接下发，小程序只负责展示，
+// 不再调用地图逆地址解析 API。
 function fmtCoord(v) {
   return Number(v).toFixed(5);
-}
-
-// 两坐标点距离（米），用于节流逆地址解析
-function distanceMeters(aLat, aLng, bLat, bLng) {
-  const R = 6371000;
-  const rad = Math.PI / 180;
-  const dLat = (bLat - aLat) * rad;
-  const dLng = (bLng - aLng) * rad;
-  const h = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-    + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
 Page({
@@ -108,13 +83,6 @@ Page({
   },
 
   onLoad() {
-    this._mapKey = loadMapKey(); // 腾讯地图 Key（缺失时定位只显示经纬度）
-    try {
-      this._geoQuotaAt = Number(wx.getStorageSync(STORAGE_GEO_QUOTA)) || 0;
-      wx.removeStorageSync('geoQuotaDate'); // 清理旧版按日期锁定的缓存
-    } catch (e) {
-      this._geoQuotaAt = 0;
-    }
     // 读上次连过的车 → 有 deviceId 则启动后自动重连，没有则让用户手动选择
     this._lastVehicle = readLastVehicle();
     const vin = String((this._lastVehicle && this._lastVehicle.vin)
@@ -167,7 +135,7 @@ Page({
     this._vstate.subscribe(() => {
       const st = this._link.stats;
       this.setData({ statsText: 'rx ' + st.rxBytes + 'B/' + st.rxFrames + '帧' });
-      // 车机位置变化 → 更新 UI（内部有节流，不会每次 setData 都发逆地址）
+      // 车机位置变化 → 直接更新 UI（位置名称由车机下发，不调地图 API）
       this.refreshLocationFromVState();
     });
 
@@ -186,7 +154,6 @@ Page({
     this._redrawTimer = setInterval(() => this.render(), REDRAW_MS);
   },
 
-  // 页面可见时从车机位置（若已有）尝试逆地址解析；BLE 连上车机会自动触发
   onShow() {
     this.refreshLocationFromVState();
   },
@@ -451,18 +418,20 @@ Page({
     }
   },
 
-  // ── 当前位置（车机 LocationState + 逆地址解析） ───────────────────
+  // ── 当前位置（车机 LocationState 直接下发） ───────────────────────
   setLoc(patch) {
     this.setData({ location: Object.assign({}, this.data.location, patch) });
   },
 
-  // 从 VState 读取车机坐标 → 更新 UI 并按节流规则触发逆地址解析
-  // VehicleState 快照变化（包括 location 分组）时由 subscribe 回调自动调用
+  // 从 VState 读取车机坐标和位置名称 → 更新 UI。
+  // location_name 由车机自带（LocationState 字段 113），无需调用地图逆地址 API。
+  // VehicleState 快照变化（包括 location 分组）时由 subscribe 回调自动调用。
   refreshLocationFromVState() {
     // 等页面 data 初始化完成再渲染（onLoad 里 VState 可能先通知，但 data.location 还没 ready）
     if (!this.data || !this.data.location) return;
 
     const vs = this._vstate.get();
+    const name = typeof vs.snap.locationName === 'string' ? vs.snap.locationName.trim() : '';
     const lat = vs.snap.latitude;
     const lng = vs.snap.longitude;
     const ready = vs.link.ready;
@@ -470,118 +439,46 @@ Page({
 
     // 车机未连上 → 显示等待
     if (!ready) {
-      if (this.data.location.state !== 'idle') {
-        this.setLoc({ state: 'idle', text: '--', sub: '等待连接车机…' });
-      }
+      this.updateLoc({ state: 'idle', text: '--', sub: '等待连接车机…' });
       return;
     }
+
+    const hasCoord = lat !== null && lng !== null && isFinite(lat) && isFinite(lng);
     // 连上了但车端还没回 location_state → 继续等
-    if (lat === null || lng === null || !isFinite(lat) || !isFinite(lng)) {
-      if (this.data.location.state !== 'idle') {
-        this.setLoc({ state: 'idle', text: '--', sub: '等待车机位置数据…' });
-      }
+    if (!hasCoord && !name) {
+      this.updateLoc({ state: 'idle', text: '--', sub: '等待车机位置数据…' });
       return;
     }
 
-    const coords = fmtCoord(lat) + ', ' + fmtCoord(lng);
-    // 坐标变化很小（<10m）时不重复触发逆地址，省额度
-    const moved = this._lastFix
-      ? distanceMeters(this._lastFix.lat, this._lastFix.lng, lat, lng)
-      : Infinity;
-    this._lastFix = { lat, lng };
+    const coords = hasCoord ? fmtCoord(lat) + ', ' + fmtCoord(lng) : '';
+    // 主文案优先用车机下发的地址名称，没有名称时退回坐标
+    const text = name || coords;
+    let sub = '';
+    if (fresh) sub = coords;
+    else if (coords) sub = coords + '（位置数据过期）';
+    else sub = '位置数据过期';
 
-    // 主文案保持地址，副文案实时刷新坐标；没有地址时主文案直接显示坐标
-    const st = this.data.location.state;
-    if (st === 'ok') {
-      if (this.data.location.sub !== coords) this.setLoc({ sub: coords });
-    } else if (st === 'coord') {
-      if (this.data.location.text !== coords) this.setLoc({ text: coords });
-    } else {
-      // idle / 旧定位态 → 显示坐标并尝试解析
-      this.setLoc({ state: 'coord', text: coords, sub: fresh ? '正在解析地址…' : '位置数据过期' });
-    }
-
-    // 逆地址节流：首帧必查；之后移动 ≥200m 或静止满 5 分钟
-    const last = this._lastGeo;
-    const now = Date.now();
-    const due = !last
-      || (moved >= GEO_MIN_MOVE_M && now - last.at >= GEO_MIN_INTERVAL_MS)
-      || now - last.at >= GEO_REFRESH_MS;
-    if (due) this.resolveAddress(lat, lng, coords);
+    this.updateLoc({ state: name ? 'ok' : 'coord', text: text || '--', sub });
   },
 
-  // 点击定位块：有坐标时强制刷新逆地址；否则提示先连接车机
+  // 只在内容变化时 setData，避免 drive 300ms 快照触发无意义的渲染
+  updateLoc(next) {
+    const cur = this.data.location;
+    if (cur.state === next.state && cur.text === next.text && cur.sub === next.sub) return;
+    this.setLoc(next);
+  },
+
+  // 点击定位块：显示车机原始坐标；没有坐标时提示先连接车机
   tapLocation() {
-    const st = this.data.location.state;
-    if (!this._lastFix) {
-      this.setLoc({ text: '--', sub: '请先连接车机以获取位置' });
+    const vs = this._vstate.get();
+    const lat = vs.snap.latitude;
+    const lng = vs.snap.longitude;
+    if (lat === null || lng === null || !isFinite(lat) || !isFinite(lng)) {
+      this.updateLoc({ state: 'idle', text: '--', sub: '请先连接车机以获取位置' });
       return;
     }
-    if (this._geoPending) return;
-    // 清额度冷却，立即重试
-    this._geoQuotaAt = 0;
-    try { wx.removeStorageSync(STORAGE_GEO_QUOTA); } catch (e) { /* 忽略 */ }
-    this._lastGeo = null;
-    const lat = this._lastFix.lat;
-    const lng = this._lastFix.lng;
-    const coords = fmtCoord(lat) + ', ' + fmtCoord(lng);
-    this.setLoc({ state: 'coord', text: coords, sub: '正在重新解析地址…' });
-    this.resolveAddress(lat, lng, coords);
-  },
-
-  resolveAddress(lat, lng, coords) {
-    if (this._geoPending) return;
-    // 额度受限冷却期内不发请求：到点自动重试，也可以点击定位块立即重试
-    const sinceQuota = this._geoQuotaAt ? Date.now() - this._geoQuotaAt : 0;
-    if (sinceQuota > 0 && sinceQuota < GEO_QUOTA_RETRY_MS) {
-      this.setLoc({ state: 'coord', text: coords, sub: '地图额度受限，点击重试' });
-      return;
-    }
-    this._lastGeo = { at: Date.now(), lat, lng };
-    if (!this._mapKey) {
-      this.setLoc({ state: 'coord', text: coords, sub: '未配置腾讯地图 Key' });
-      return;
-    }
-    this._geoPending = true;
-    wx.request({
-      url: MAP_GEOCODER_URL,
-      data: { location: lat + ',' + lng, key: this._mapKey, get_poi: 0, t: Date.now() },
-      timeout: 6000,
-      success: (resp) => {
-        const body = (resp && resp.data) || {};
-        const r = body.result || null;
-        if (body.status !== 0 || !r) {
-          const status = Number(body.status);
-          const message = String(body.message || '');
-          this.pushLog('[geo] status=' + status + ' ' + message, true);
-          // 121/122/123：当日 / 当月 / 当年额度受限；记录时间戳，冷却 30 分钟后自动重试
-          if (status === 121 || status === 122 || status === 123 || /每日调用量/.test(message)) {
-            this._geoQuotaAt = Date.now();
-            try { wx.setStorageSync(STORAGE_GEO_QUOTA, this._geoQuotaAt); } catch (e) { /* 忽略 */ }
-            this.setLoc({ state: 'coord', text: coords, sub: '地图额度受限，点击重试' });
-            return;
-          }
-          if (status === 120 || /每秒调用量/.test(message)) {
-            this.setLoc({ state: 'coord', text: coords, sub: '地图请求过于频繁，稍后重试' });
-            return;
-          }
-          this.setLoc({ state: 'coord', text: coords,
-            sub: '地址解析失败(' + (message || status || '未知') + ')' });
-          return;
-        }
-        const rec = r.formatted_addresses && r.formatted_addresses.recommend;
-        this.setLoc({ state: 'ok', text: rec || r.address || coords, sub: coords });
-      },
-      fail: (err) => {
-        const msg = (err && err.errMsg) || '未知错误';
-        const hint = /domain/i.test(msg) ? '（未配置 request 合法域名）' : '';
-        this.setLoc({ state: 'coord', text: coords, sub: '地址请求失败' + hint });
-        this.pushLog('[geo] 请求失败: ' + msg, true);
-      },
-      complete: () => {
-        this._geoPending = false;
-      },
-    });
+    this.refreshLocationFromVState();
+    wx.showToast({ title: fmtCoord(lat) + ', ' + fmtCoord(lng), icon: 'none' });
   },
 
   // ── 连接控制 ──────────────────────────────────────────────────────

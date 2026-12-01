@@ -270,7 +270,41 @@ function parseTirePressureState(bytes) {
   return out;
 }
 
-// LocationState：latitude=101，longitude=102（float，WGS84 或 GCJ 取决于车型）
+// protobuf string 是 UTF-8；小程序环境不保证有 TextDecoder，这里自己解
+function decodeUtf8(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length;) {
+    const b = bytes[i++];
+    if (b < 0x80) {
+      out += String.fromCharCode(b);
+      continue;
+    }
+    let cp = 0;
+    let extra = 0;
+    if ((b & 0xe0) === 0xc0) { cp = b & 0x1f; extra = 1; }
+    else if ((b & 0xf0) === 0xe0) { cp = b & 0x0f; extra = 2; }
+    else if ((b & 0xf8) === 0xf0) { cp = b & 0x07; extra = 3; }
+    else continue; // 非法起始字节，跳过
+    if (i + extra > bytes.length) break;
+    let valid = true;
+    for (let j = 0; j < extra; j++) {
+      const c = bytes[i++];
+      if ((c & 0xc0) !== 0x80) { valid = false; break; }
+      cp = (cp << 6) | (c & 0x3f);
+    }
+    if (!valid) continue;
+    if (cp > 0xffff) {
+      cp -= 0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    } else {
+      out += String.fromCharCode(cp);
+    }
+  }
+  return out;
+}
+
+// LocationState：latitude=101，longitude=102（float，WGS84 或 GCJ 取决于车型），
+// location_name=113（string，车机自带的位置名称，直接展示，无需再调地图 API）
 // 容错：未知字段跳过失败时保留已解析的坐标，避免整条位置状态被判坏
 function parseLocationState(bytes) {
   const out = {};
@@ -284,6 +318,10 @@ function parseLocationState(bytes) {
     } else if (h.field === 102 && h.wire === 5) {
       out.longitude = r.readFloat32();
       if (out.longitude === null) { delete out.longitude; break; }
+    } else if (h.field === 113 && h.wire === 2) {
+      const d = r.readBytes();
+      if (!d) break;
+      out.locationName = decodeUtf8(d);
     } else if (!r.skip(h.wire)) {
       break;
     }

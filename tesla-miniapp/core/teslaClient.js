@@ -700,6 +700,7 @@ class TeslaClient {
     if (vd.location) {
       if (vd.location.latitude !== undefined && isFinite(vd.location.latitude)) upd.latitude = vd.location.latitude;
       if (vd.location.longitude !== undefined && isFinite(vd.location.longitude)) upd.longitude = vd.location.longitude;
+      if (vd.location.locationName !== undefined) upd.locationName = vd.location.locationName;
     }
     this._vstate.applyPartial(upd);
     this._emit({ type: 'data' });

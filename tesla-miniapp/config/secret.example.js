@@ -6,8 +6,4 @@
 
 module.exports = {
   CLIENT_KEY_HEX: 'REPLACE_WITH_YOUR_64_HEX_PRIVATE_KEY',
-  // 腾讯位置服务 Key（仪表盘「当前位置」逆地址解析用）。
-  // 位置数据源来自车机 BLE LocationState，不再需要 wx 定位权限。
-  // 需在小程序后台把 https://apis.map.qq.com 加入 request 合法域名。
-  MAP_KEY: '',
 };

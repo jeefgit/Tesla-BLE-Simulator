@@ -114,8 +114,8 @@
 
     <!-- 右：当前位置 / 电量 / 续航 -->
     <view class="right-panel">
-      <!-- 当前位置：持续定位实时刷新，未授权时点击去设置 -->
-      <view class="loc-block {{location.state === 'ok' ? 'live' : (location.state === 'denied' ? 'warn' : '')}}" bindtap="tapLocation">
+      <!-- 当前位置：位置名称由车机 LocationState 直接下发 -->
+      <view class="loc-block {{location.state === 'ok' ? 'live' : ''}}" bindtap="tapLocation">
         <view class="loc-head">
           <view class="loc-dot"></view>
           <text class="panel-cap">当前位置</text>
