@@ -128,15 +128,78 @@ class TeslaCryptoServer:
         return req.describe() if req else None
 
     def whitelist_summary(self) -> list[dict]:
+        role_names = {
+            keys_pb2.ROLE_NONE: "NONE",
+            keys_pb2.ROLE_SERVICE: "SERVICE",
+            keys_pb2.ROLE_OWNER: "OWNER",
+            keys_pb2.ROLE_DRIVER: "DRIVER",
+            keys_pb2.ROLE_FM: "FM",
+            keys_pb2.ROLE_VEHICLE_MONITOR: "VEHICLE_MONITOR",
+            keys_pb2.ROLE_CHARGING_MANAGER: "CHARGING_MANAGER",
+            keys_pb2.ROLE_GUEST: "GUEST",
+        }
+        form_factor_names = {
+            vcsec_pb2.KEY_FORM_FACTOR_UNKNOWN: "UNKNOWN",
+            vcsec_pb2.KEY_FORM_FACTOR_NFC_CARD: "NFC_CARD",
+            vcsec_pb2.KEY_FORM_FACTOR_IOS_DEVICE: "IOS_DEVICE",
+            vcsec_pb2.KEY_FORM_FACTOR_ANDROID_DEVICE: "ANDROID_DEVICE",
+            vcsec_pb2.KEY_FORM_FACTOR_CLOUD_KEY: "CLOUD_KEY",
+        }
         return [
             {
                 "slot": e.slot,
                 "role": int(e.role),
+                "role_name": role_names.get(int(e.role), str(int(e.role))),
                 "form_factor": int(e.form_factor),
+                "form_factor_name": form_factor_names.get(
+                    int(e.form_factor), str(int(e.form_factor))
+                ),
                 "sha1": e.sha1.hex(),
             }
             for e in self.whitelist.entries()
         ]
+
+    def remove_whitelist_key(self, sha1_hex: str) -> bool:
+        """按 KeyIdentifier(SHA1) 删除白名单钥匙，并清掉该钥匙的现有会话。
+
+        对应真车「删除钥匙」：删除后该客户端再握手会收到
+        SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST，只能重新走 add-key-request 刷卡。
+        """
+        try:
+            digest = bytes.fromhex(str(sha1_hex))
+        except (TypeError, ValueError):
+            self.log(f"[VCSEC] 删除白名单失败：非法 SHA1 {sha1_hex!r}")
+            return False
+        entry = self.whitelist.find_by_sha1(digest)
+        if entry is None:
+            self.log(f"[VCSEC] 删除白名单失败：未找到 key={str(sha1_hex)[:16]}…")
+            return False
+
+        public_key = entry.public_key
+        slot = entry.slot
+        key_id = entry.sha1.hex()[:16]
+        if not self.whitelist.remove(public_key):
+            return False
+
+        dropped = 0
+        for domain, session in list(self.sessions.items()):
+            if session.client_public == public_key:
+                self.sessions.pop(domain, None)
+                dropped += 1
+        self._not_paired_pubs.discard(public_key)
+
+        self.log(
+            f"[VCSEC] 🗑 已删除白名单钥匙 key={key_id}… slot={slot}"
+            + (f"，并清空该钥匙的 {dropped} 个会话" if dropped else "")
+        )
+        if not self.enforce_whitelist:
+            self.log(
+                "[VCSEC] 注意：当前未启用 --client-pub 白名单校验，"
+                "该钥匙下次握手仍会被自动重新登记"
+            )
+        elif self.allowed_client_public and public_key == self.allowed_client_public:
+            self.log("[VCSEC] 注意：该钥匙来自 --client-pub，重启模拟器后会重新登记")
+        return True
 
     def set_vin(self, vin: str) -> None:
         if vin != self.vin:

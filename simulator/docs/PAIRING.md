@@ -75,7 +75,7 @@ ToVCSECMessage        field 1  signedMessage
 | `tesla_protocol/pairing.py` | add-key-request 明文信封解析 + 刷卡授权状态机 |
 | `tesla_protocol/server.py` | 握手时校验白名单、回 `status=1`；接入明文信封；`poll_events()` |
 | `tesla_protocol/dispatcher.py` | 加密会话里的 `WhitelistOperation` 增删改查 + OWNER 权限校验 |
-| `sim_server.py` | GUI「🔑 轻点钥匙卡」按钮、`--pair-auto`、`--pair-timeout` |
+| `sim_server.py` | GUI「🔑 轻点钥匙卡」按钮、白名单钥匙管理/删除、`--pair-auto`、`--pair-timeout` |
 
 握手行为：
 
@@ -125,6 +125,24 @@ py sim_server.py --client-pub <130位hex> --pair-auto
 
 `--pair-auto` 收到 add-key-request 立即授权（不模拟刷卡），适合脚本化联调；
 `--pair-timeout`（默认 300s）控制等待刷卡超时。
+
+### 2.2 删除白名单钥匙（模拟「删除钥匙 / 解绑」）
+
+配钥授权横幅右侧新增「🗑 白名单管理」按钮，点击后打开车端白名单列表
+（槽位 / SHA1 keyId / 角色 / KeyFormFactor），每把钥匙右侧有「删除」按钮。
+
+删除行为与真车一致：
+
+1. 从 VCSEC key store 移除该钥匙，释放槽位；
+2. 若该钥匙当前有加密会话，立即清空，后续命令不再被接受；
+3. 该客户端再次握手会收到 `SessionInfo{status=KEY_NOT_ON_WHITELIST}`，
+   随后可重新走 `add-key-request` + 界面刷卡配钥流程。
+
+> 删除只对本次运行生效：重启模拟器时，`--client-pub`（`run.bat` 的 `CLIENT_PUB`）
+> 指定的钥匙会重新登记。
+>
+> 未启用 `--client-pub`（兼容模式）时，删除的钥匙下次握手会被自动重新登记，
+> 日志会给出提示；要让删除在运行期间真正生效，请用 `run.bat` 启动（默认带 `--client-pub`）。
 
 ---
 

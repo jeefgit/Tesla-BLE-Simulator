@@ -229,6 +229,10 @@ class TelemetryState:
         self.pair_reject_pending = False
         self.pair_pending_desc = ""      # 当前待授权请求描述（供界面/日志展示）
 
+        # 车端白名单（VCSEC key store）：GUI 展示快照 + 待删除钥匙请求
+        self.whitelist_snapshot = []
+        self.whitelist_remove_requests = []
+
         # 初始车况数据
         self.data = {
             'speed_kmh': 13.0,
@@ -462,6 +466,25 @@ class TelemetryState:
     def get_pair_pending_desc(self):
         with self.lock:
             return self.pair_pending_desc
+
+    # ── 白名单钥匙管理 ──────────────────────────────────────
+    def set_whitelist_snapshot(self, entries):
+        with self.lock:
+            self.whitelist_snapshot = [dict(e) for e in (entries or [])]
+
+    def get_whitelist_snapshot(self):
+        with self.lock:
+            return [dict(e) for e in self.whitelist_snapshot]
+
+    def request_whitelist_remove(self, sha1_hex):
+        with self.lock:
+            self.whitelist_remove_requests.append(str(sha1_hex))
+
+    def consume_whitelist_remove_requests(self):
+        with self.lock:
+            requests = self.whitelist_remove_requests
+            self.whitelist_remove_requests = []
+            return requests
 
 
 def pack_telemetry(data):
@@ -810,6 +833,12 @@ class TeslaSimulatorGUI:
         self._pair_btn_approve = None
         self._pair_btn_reject = None
         self._pair_approve_clicked = False
+
+        # 白名单钥匙管理窗口
+        self._whitelist_dialog = None
+        self._whitelist_rows = None
+        self._lbl_whitelist_count = None
+        self._whitelist_snapshot_key = None
 
         
         self.create_top_panel()
@@ -1212,6 +1241,22 @@ class TeslaSimulatorGUI:
         )
         self.btn_pair_approve.pack(side="right", padx=(0, 6), pady=3)
 
+        self.btn_whitelist = tk.Button(
+            self.pair_banner,
+            text="🗑 白名单管理",
+            font=("Segoe UI", 9, "bold"),
+            bg=self.BG_BTN,
+            fg=self.FG_TEXT,
+            activebackground=self.BG_BTN_HOVER,
+            activeforeground=self.FG_TEXT,
+            bd=0,
+            relief="flat",
+            padx=10,
+            pady=2,
+            command=self._open_whitelist_dialog
+        )
+        self.btn_whitelist.pack(side="right", padx=(0, 6), pady=3)
+
     def tap_nfc_card(self):
         """模拟车主在中控台轻点钥匙卡（授权 add-key-request）。"""
         self._pair_approve_clicked = True
@@ -1376,6 +1421,205 @@ class TeslaSimulatorGUI:
         self.state.request_pair_reject()
         self.log_queue.put("[GUI] 已请求拒绝本次配钥")
         self._close_pair_dialog()
+
+    # ─── 白名单钥匙管理窗口 ────────────────────────────────────
+    def _whitelist_dialog_alive(self):
+        dlg = self._whitelist_dialog
+        if dlg is None:
+            return False
+        try:
+            return bool(dlg.winfo_exists())
+        except Exception:
+            return False
+
+    def _open_whitelist_dialog(self):
+        if self._whitelist_dialog_alive():
+            self._whitelist_dialog.lift()
+            self._refresh_whitelist_dialog(force=True)
+            return
+        try:
+            dlg = tk.Toplevel(self.root)
+            dlg.title("🗑 车端白名单钥匙管理")
+            dlg.configure(bg=self.BG_MAIN)
+            dlg.resizable(False, False)
+            dlg.transient(self.root)
+
+            self.root.update_idletasks()
+            width, height = 600, 470
+            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+            y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 3)
+            dlg.geometry(f"{width}x{height}+{x}+{y}")
+
+            body = tk.Frame(dlg, bg=self.BG_CARD)
+            body.pack(fill="both", expand=True, padx=12, pady=12)
+
+            tk.Label(
+                body,
+                text="车端白名单（VCSEC key store）",
+                font=("Segoe UI", 11, "bold"),
+                fg=self.COLOR_RED,
+                bg=self.BG_CARD,
+            ).pack(anchor="w")
+
+            self._lbl_whitelist_count = tk.Label(
+                body,
+                text="",
+                font=("Segoe UI", 9, "bold"),
+                fg=self.FG_MUTED,
+                bg=self.BG_CARD,
+            )
+            self._lbl_whitelist_count.pack(anchor="w", pady=(4, 2))
+
+            tk.Label(
+                body,
+                text="删除后该钥匙立即失效：若它正在连接，会话会被清空；再次连接会收到\n"
+                     "KEY_NOT_ON_WHITELIST，需要重新走 add-key-request 配钥刷卡流程。\n"
+                     "注意：删除仅对本次运行生效；重启时 --client-pub 指定的钥匙会重新登记。",
+                font=("Segoe UI", 8),
+                fg=self.FG_MUTED,
+                bg=self.BG_CARD,
+                justify="left",
+            ).pack(anchor="w", pady=(0, 8))
+
+            self._whitelist_rows = tk.Frame(body, bg=self.BG_CARD)
+            self._whitelist_rows.pack(fill="both", expand=True)
+
+            btns = tk.Frame(body, bg=self.BG_CARD)
+            btns.pack(fill="x", pady=(8, 0))
+            tk.Button(
+                btns,
+                text="关闭",
+                font=("Segoe UI", 9, "bold"),
+                bg=self.BG_BTN,
+                fg=self.FG_TEXT,
+                activebackground=self.BG_BTN_HOVER,
+                activeforeground=self.FG_TEXT,
+                bd=0,
+                relief="flat",
+                padx=14,
+                pady=3,
+                command=self._close_whitelist_dialog,
+            ).pack(side="right")
+
+            self._whitelist_dialog = dlg
+            self._whitelist_snapshot_key = None
+            dlg.protocol("WM_DELETE_WINDOW", self._close_whitelist_dialog)
+            self._refresh_whitelist_dialog(force=True)
+            dlg.lift()
+            dlg.attributes("-topmost", True)
+            dlg.after(800, lambda: self._drop_topmost(dlg))
+        except Exception as exc:
+            self._whitelist_dialog = None
+            self._whitelist_rows = None
+            self._lbl_whitelist_count = None
+            msg = f"[GUI] 白名单管理窗口创建失败: {exc}"
+            self.log_queue.put(msg)
+            print(msg)
+
+    def _close_whitelist_dialog(self):
+        dlg = self._whitelist_dialog
+        self._whitelist_dialog = None
+        self._whitelist_rows = None
+        self._lbl_whitelist_count = None
+        self._whitelist_snapshot_key = None
+        if dlg is not None:
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+
+    def _refresh_whitelist_dialog(self, force=False):
+        if not self._whitelist_dialog_alive() or self._whitelist_rows is None:
+            return
+        entries = self.state.get_whitelist_snapshot()
+        snapshot_key = tuple(
+            (
+                int(entry.get("slot", 0)),
+                str(entry.get("sha1", "")),
+                int(entry.get("role", 0)),
+                int(entry.get("form_factor", 0)),
+            )
+            for entry in entries
+        )
+        if not force and snapshot_key == self._whitelist_snapshot_key:
+            return
+        self._whitelist_snapshot_key = snapshot_key
+
+        for child in self._whitelist_rows.winfo_children():
+            child.destroy()
+
+        if self._lbl_whitelist_count is not None:
+            self._lbl_whitelist_count.config(text=f"当前共 {len(entries)} 把已登记钥匙")
+
+        if not entries:
+            tk.Label(
+                self._whitelist_rows,
+                text="白名单为空。新客户端连接后将进入「🔑 轻点钥匙卡」配钥流程。",
+                font=("Segoe UI", 9),
+                fg=self.FG_MUTED,
+                bg=self.BG_INNER,
+                anchor="w",
+                padx=10,
+                pady=14,
+            ).pack(fill="x", pady=2)
+            return
+
+        for entry in entries:
+            slot = entry.get("slot", "?")
+            sha1 = str(entry.get("sha1", ""))
+            role_name = entry.get("role_name", str(entry.get("role", "?")))
+            form_factor_name = entry.get(
+                "form_factor_name", str(entry.get("form_factor", "?"))
+            )
+            row = tk.Frame(self._whitelist_rows, bg=self.BG_INNER)
+            row.pack(fill="x", pady=2)
+
+            tk.Label(
+                row,
+                text=(
+                    f"槽位 {slot}   |   {sha1[:16]}…   |   "
+                    f"{role_name}   |   {form_factor_name}"
+                ),
+                font=("Consolas", 9),
+                fg=self.FG_TEXT,
+                bg=self.BG_INNER,
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True, padx=10, pady=6)
+
+            tk.Button(
+                row,
+                text="删除",
+                font=("Segoe UI", 9, "bold"),
+                bg=self.COLOR_RED,
+                fg=self.FG_TEXT,
+                activebackground=self.COLOR_RED,
+                activeforeground=self.FG_TEXT,
+                bd=0,
+                relief="flat",
+                padx=12,
+                pady=2,
+                command=lambda e=dict(entry): self._delete_whitelist_entry(e),
+            ).pack(side="right", padx=6, pady=4)
+
+    def _delete_whitelist_entry(self, entry):
+        sha1 = str(entry.get("sha1", ""))
+        if not sha1:
+            return
+        slot = entry.get("slot", "?")
+        role_name = entry.get("role_name", str(entry.get("role", "?")))
+        if not messagebox.askyesno(
+            "删除白名单钥匙",
+            f"确定删除槽位 {slot} 的钥匙吗？\n\n"
+            f"SHA1: {sha1[:16]}…\n"
+            f"角色: {role_name}\n\n"
+            "删除后该客户端需要重新配钥（add-key-request + 刷卡）。",
+            parent=self._whitelist_dialog if self._whitelist_dialog_alive() else self.root,
+        ):
+            return
+        self.state.request_whitelist_remove(sha1)
+        self.log_queue.put(f"[GUI] 🗑 已请求删除白名单钥匙 slot={slot} key={sha1[:16]}…")
+        # 主循环处理删除请求后再刷新列表（留出一次 50ms tick 的余量）
+        self.root.after(250, lambda: self._refresh_whitelist_dialog(force=True))
 
     def toggle_crypto_switch(self):
         enabled = self.state.toggle_crypto_enabled()
@@ -2069,6 +2313,9 @@ class TeslaSimulatorGUI:
         self._update_pair_banner(pending)
         self._sync_pair_dialog(pending)
 
+        # 白名单窗口打开时，跟随后台钥匙库快照自动刷新
+        self._refresh_whitelist_dialog()
+
     def _update_pair_banner(self, pending):
         """配钥横幅：有待授权请求时红色高亮 + 按钮可用，否则灰显。"""
         lbl = getattr(self, "lbl_pair_banner", None)
@@ -2271,6 +2518,7 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
             pair_timeout_s=getattr(args, "pair_timeout", 30.0),
         )
         crypto_server.response_encryption_enabled = state.is_response_encryption()
+        state.set_whitelist_snapshot(crypto_server.whitelist_summary())
         log_queue.put("[+] 特斯拉加密协议栈已就绪 (ECDH P-256 / AES-128-GCM / HMAC-SHA256)")
         if allowed_client_pub is not None:
             log_queue.put(
@@ -2495,11 +2743,19 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
                     if gui is not None:
                         gui.btn_restart_ble.config(state="normal", text="应用并重启广播")
 
-            # 4. 加密协议：处理「使会话失效」、配钥授权并发送待回包
+            # 4. 加密协议：处理「使会话失效」、配钥授权、白名单删除并发送待回包
+            whitelist_removals = state.consume_whitelist_remove_requests()
             if crypto_server is not None:
                 if state.consume_crypto_reset():
                     crypto_server.reset()
                     log_queue.put("[CRYPTO] 已使会话失效（模拟车机重启），等待 ESP32 重新握手")
+
+                # 白名单管理：GUI 删除钥匙（按 SHA1）
+                for sha1_hex in whitelist_removals:
+                    if not crypto_server.remove_whitelist_key(sha1_hex):
+                        log_queue.put(
+                            f"[-] 删除白名单钥匙失败: {str(sha1_hex)[:16]}…（可能已不存在）"
+                        )
 
                 # 配钥：界面「轻点钥匙卡」→ 批准；超时由状态机自行回终态
                 approve, reject = state.consume_pair_requests()
@@ -2517,6 +2773,9 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
                         f"[PAIR] ⏳ 车辆等待刷卡：{pending}（点击界面「🔑 轻点钥匙卡」）"
                     )
                 last_pair_pending_desc = pending
+
+                # 刷新 GUI 白名单快照（配钥批准 / 删除后同步显示）
+                state.set_whitelist_snapshot(crypto_server.whitelist_summary())
 
                 # 刷卡终态 / 超时等异步回包
                 for event in crypto_server.poll_events():
@@ -2538,6 +2797,8 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
                                 server.update_value(SVC_UUID, RD_UUID)
                     except Exception as e:
                         log_queue.put(f"[-] 发送加密响应失败: {e}")
+            elif whitelist_removals:
+                log_queue.put("[-] 加密协议栈不可用，无法删除白名单钥匙")
 
             # 5. 遥测数据推送机制 (支持真车节奏分批推送 vs 理想 20Hz 连续推送)
             if server is not None:
