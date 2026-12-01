@@ -9,7 +9,7 @@ const UUID = {
 
 // 与 ESP32 端 BackendConfig.h 对齐
 const CFG = {
-  VIN: 'LRWYGCFJ8RC571213', // 出厂默认 VIN，可被设置页存储值覆盖
+  VIN: '', // 默认留空，由用户在页面填写或 storage 覆盖
   // 手动指定的广播名（留空则只用 VIN 推导名）。真车若广播的是车机自定义名称，
   // 填这里可以让界面把它标成“VIN 匹配”；不填也能在设备列表里手动选择。
   BLE_NAME: '',

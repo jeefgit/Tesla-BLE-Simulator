@@ -23,7 +23,8 @@ function loadPrivKeyHex() {
   }
 }
 
-// 读取上次成功连接的车辆（deviceId 在 Android 为 MAC、iOS 为本机 UUID，通常可跨启动复用）
+// 读取上次成功连接的车辆（deviceId 在 Android 为 MAC、iOS 为本机 UUID）
+// 空 → 用户没连过，下次启动不会自动连，必须手动扫描选择
 function readLastVehicle() {
   try {
     const raw = wx.getStorageSync(STORAGE_LAST_VEHICLE);
@@ -114,7 +115,7 @@ Page({
     } catch (e) {
       this._geoQuotaAt = 0;
     }
-    // 上次连接过的车机：优先用它的 VIN，并在加载后自动重连
+    // 读上次连过的车 → 有 deviceId 则启动后自动重连，没有则让用户手动选择
     this._lastVehicle = readLastVehicle();
     const vin = String((this._lastVehicle && this._lastVehicle.vin)
       || wx.getStorageSync(STORAGE_VIN) || config.CFG.VIN || '').trim().toUpperCase();
