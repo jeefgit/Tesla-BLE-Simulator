@@ -199,6 +199,76 @@ RD_UUID  = "00000213-b2d1-43f0-9b88-960cebf8b91e"
 # 4f: tpms[4] (53 bytes total)
 PAYLOAD_FORMAT = "<ffifc6BBBfff4f"
 
+# ─── 车辆状态扩展字段默认值（不进入 53B 旁路载荷）──────────────
+# 这些字段只用于 GetVehicleData 的 protobuf 应答，便于 BLE 客户端解析完整状态。
+EXTRA_DEFAULT_STATE = {
+    # DriveState
+    'odometer_miles': 12450.3,
+    'route_active': False,
+    'active_route_destination': '',
+    'active_route_minutes_to_arrival': 0.0,
+    'active_route_miles_to_arrival': 0.0,
+    'active_route_traffic_minutes_delay': 0.0,
+    'active_route_energy_at_arrival': 0.0,
+    'active_route_latitude': 0.0,
+    'active_route_longitude': 0.0,
+    # ChargeState
+    'charge_limit_soc': 80,
+    'max_range_charge_counter': 0,
+    'fast_charger_present': False,
+    'fast_charger_type': 'SNA',
+    'fast_charger_brand': 'SNA',
+    'charge_energy_added': 0.0,
+    'charge_miles_added_rated': 0.0,
+    'charge_miles_added_ideal': 0.0,
+    'charger_phases': 1,
+    'charger_pilot_current': 32,
+    'charge_current_request_max': 32,
+    'trip_charging': False,
+    'scheduled_charging_start_time': 0,
+    'scheduled_charging_pending': False,
+    'scheduled_departure_time': 0,
+    'charge_port_cold_weather_mode': False,
+    'managed_charging_active': False,
+    'managed_charging_user_canceled': False,
+    'managed_charging_start_time': 0,
+    'scheduled_charging_mode': 'Off',
+    'scheduled_charging_start_time_minutes': 0,
+    'scheduled_departure_time_minutes': 0,
+    'preconditioning_enabled': False,
+    'charge_limit_reason': 'None',
+    'charge_cable_unlatched': False,
+    # ClimateState
+    'left_temp_direction': 0,
+    'right_temp_direction': 0,
+    'is_front_defroster_on': False,
+    'is_rear_defroster_on': False,
+    'seat_heater_left': 0,
+    'seat_heater_right': 0,
+    'seat_heater_rear_left': 0,
+    'seat_heater_rear_right': 0,
+    'seat_heater_rear_center': 0,
+    'seat_heater_rear_right_back': 0,
+    'seat_heater_rear_left_back': 0,
+    'seat_heater_third_row_right': 0,
+    'seat_heater_third_row_left': 0,
+    'battery_heater': False,
+    'battery_heater_no_power': False,
+    'steering_wheel_heater': False,
+    'wiper_blade_heater': False,
+    'side_mirror_heaters': False,
+    'is_preconditioning': False,
+    'remote_heater_control_enabled': True,
+    'climate_keeper_mode': 'Off',
+    # ClosuresState
+    'window_open_fl': False,
+    'window_open_fr': False,
+    'window_open_rl': False,
+    'window_open_rr': False,
+    'sun_roof_state': 'Closed',
+    'sun_roof_percent_open': 0,
+}
+
 # ─── 线程安全共享遥测状态 ─────────────────────────────────────
 class TelemetryState:
     def __init__(self):
@@ -255,7 +325,8 @@ class TelemetryState:
             'tpms_fr': 2.9,
             'tpms_rl': 2.9,
             'tpms_rr': 2.9,
-            'script_phase_desc': "阶段 0: 待机/就绪"
+            'script_phase_desc': "阶段 0: 待机/就绪",
+            **EXTRA_DEFAULT_STATE,
         }
 
     def get_data(self):
@@ -547,7 +618,8 @@ def generate_mock_frame(frame_counter):
         'tpms_fr': 2.3,
         'tpms_rl': 2.3,
         'tpms_rr': 2.3,
-        'script_phase_desc': "阶段 0: 待机/就绪"
+        'script_phase_desc': "阶段 0: 待机/就绪",
+        **EXTRA_DEFAULT_STATE,
     }
 
     # 阶段 0：解锁上车（0 ~ 100帧）
@@ -681,11 +753,28 @@ def generate_mock_frame(frame_counter):
         ratio = (loop_frame - 780) / 250.0
         data['battery_level'] = min(100, 99 + int(ratio * 2.0))
         data['battery_range_km'] = 248.0 + ratio * 12.0
+        data['charge_limit_soc'] = 100
+        data['charge_energy_added'] = round(ratio * 3.2, 1)
+        data['charge_miles_added_rated'] = round(ratio * 11.0, 1)
+        data['charge_miles_added_ideal'] = round(ratio * 12.0, 1)
         data['tpms_fl'] = 2.4
         data['tpms_fr'] = 2.8
         data['tpms_rl'] = 3.3
         data['tpms_rr'] = 2.9
         data['script_phase_desc'] = "阶段 8: 插枪充电中 (7.2 kW 慢充)"
+
+    # 导航模拟：行驶阶段（D 挡起步 ~ FSD 巡航）填充 active_route_* 字段
+    if 160 <= loop_frame < 580:
+        data.update({
+            'route_active': True,
+            'active_route_destination': "公司",
+            'active_route_minutes_to_arrival': 18.0,
+            'active_route_miles_to_arrival': 6.2,
+            'active_route_traffic_minutes_delay': 2.0,
+            'active_route_energy_at_arrival': 48.0,
+            'active_route_latitude': 31.2304,
+            'active_route_longitude': 121.4737,
+        })
 
     return data
 
@@ -733,7 +822,8 @@ def generate_speed_only_frame(frame_counter):
         'tpms_fr': 2.9,
         'tpms_rl': 2.9,
         'tpms_rr': 2.9,
-        'script_phase_desc': "仅车速: 静止待命"
+        'script_phase_desc': "仅车速: 静止待命",
+        **EXTRA_DEFAULT_STATE,
     }
 
     data['locked'] = False

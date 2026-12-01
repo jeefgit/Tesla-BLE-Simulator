@@ -93,7 +93,9 @@ class Dispatcher:
             self.log(f"[GCM] HVAC {'ON' if self.climate_on else 'OFF'}")
             return self._ok_response()
         if kind == "chargingSetLimitAction":
-            self.log(f"[GCM] 充电上限设为 {va.chargingSetLimitAction.percent}%")
+            limit = int(va.chargingSetLimitAction.percent)
+            self._update(charge_limit_soc=limit)
+            self.log(f"[GCM] 充电上限设为 {limit}%")
             return self._ok_response()
         if kind == "vehicleControlHonkHornAction":
             self.log("[GCM] 鸣笛命令")
@@ -155,6 +157,14 @@ class Dispatcher:
     def _stamp(msg, now: int) -> None:
         msg.timestamp.seconds = now
 
+    @staticmethod
+    def _set_variant(msg, name: str, fallback: str) -> None:
+        """设置 protobuf oneof 子消息（Void 变体）；名称不合法时回退。"""
+        try:
+            getattr(msg, name).SetInParent()
+        except AttributeError:
+            getattr(msg, fallback).SetInParent()
+
     def _fill_drive_state(self, ds, data: dict, now: int) -> None:
         gear = str(data.get("gear", "P"))[:1].upper()
         gear_field = {"P": "P", "R": "R", "N": "N", "D": "D"}.get(gear, "SNA")
@@ -164,27 +174,194 @@ class Dispatcher:
         ds.speed_float = speed_kmh * 0.621371
         ds.speed = int(max(0, min(255, round(speed_kmh * 0.621371))))
         ds.power = int(round(float(data.get("motor_power_kw", 0.0))))
+        ds.odometer_in_hundredths_of_a_mile = int(
+            round(float(data.get("odometer_miles", 0.0)) * 100.0)
+        )
+
+        # 导航字段只在有导航时出现，避免无导航时伪造目的地
+        if bool(data.get("route_active", False)):
+            ds.active_route_destination = str(
+                data.get("active_route_destination", "")
+            )
+            ds.active_route_minutes_to_arrival = float(
+                data.get("active_route_minutes_to_arrival", 0.0)
+            )
+            ds.active_route_miles_to_arrival = float(
+                data.get("active_route_miles_to_arrival", 0.0)
+            )
+            ds.active_route_traffic_minutes_delay = float(
+                data.get("active_route_traffic_minutes_delay", 0.0)
+            )
+            ds.active_route_energy_at_arrival = float(
+                data.get("active_route_energy_at_arrival", 0.0)
+            )
+            ds.active_route_coordinates.latitude = float(
+                data.get("active_route_latitude", 0.0)
+            )
+            ds.active_route_coordinates.longitude = float(
+                data.get("active_route_longitude", 0.0)
+            )
+        ds.last_route_update = int(now)
+        ds.last_traffic_update.seconds = now
         ds.timestamp.seconds = now
 
     def _fill_charge_state(self, cs, data: dict, now: int) -> None:
         charging = bool(data.get("charging", False))
+        fast = bool(data.get("fast_charger_present", False))
+        power = float(data.get("charge_power_kw", 0.0))
+        soc = int(data.get("battery_level", 0))
+        limit = int(data.get("charge_limit_soc", 80))
+
         if charging:
             cs.charging_state.Charging.SetInParent()
         else:
             cs.charging_state.Disconnected.SetInParent()
-        cs.battery_level = int(data.get("battery_level", 0))
-        cs.usable_battery_level = int(data.get("battery_level", 0))
-        # 车端 battery_range 单位是英里（和真车一致），输入 mock_data 是 km
+
+        # 快充类型/品牌：默认交流慢充 SNA，可按数据项切换
+        fast_type = str(data.get("fast_charger_type", "SNA"))
+        fast_brand = str(data.get("fast_charger_brand", "SNA"))
+        if fast and fast_type == "SNA":
+            fast_type = "Supercharger"
+        if fast and fast_brand == "SNA":
+            fast_brand = "Tesla"
+        self._set_variant(cs.fast_charger_type, fast_type, "SNA")
+        self._set_variant(cs.fast_charger_brand, fast_brand, "SNA")
+        cs.fast_charger_present = fast
+        cs.max_range_charge_counter = int(
+            data.get("max_range_charge_counter", 0)
+        )
+
+        # 电量与续航（车端 battery_range 单位是英里，输入 mock_data 是 km）
+        cs.battery_level = soc
+        cs.usable_battery_level = soc
         range_mi = float(data.get("battery_range_km", 0.0)) * 0.621371
         cs.battery_range = range_mi
         cs.ideal_battery_range = range_mi
         cs.est_battery_range = range_mi
-        cs.charger_power = int(round(float(data.get("charge_power_kw", 0.0))))
-        cs.charge_port_door_open = charging
-        cs.charge_limit_soc = 80
+
+        # 充电限值
+        cs.charge_limit_soc = limit
         cs.charge_limit_soc_std = 80
         cs.charge_limit_soc_min = 50
         cs.charge_limit_soc_max = 100
+        limit_reason = {
+            "Unknown": 0,
+            "None": 1,
+            "Evse": 2,
+            "BattTempLow": 3,
+            "HighSoc": 4,
+            "Cabin": 5,
+        }
+        cs.charge_limit_reason = limit_reason.get(
+            str(data.get("charge_limit_reason", "None")), 1
+        )
+
+        # 充电功率与电气参数
+        cs.charger_power = int(round(power))
+        cs.charge_energy_added = float(data.get("charge_energy_added", 0.0))
+        cs.charge_miles_added_rated = float(
+            data.get("charge_miles_added_rated", 0.0)
+        )
+        cs.charge_miles_added_ideal = float(
+            data.get("charge_miles_added_ideal", 0.0)
+        )
+        voltage = int(data.get("charger_voltage", 220 if charging else 0))
+        actual_current = int(
+            data.get(
+                "charger_actual_current",
+                round(power * 1000.0 / 220.0) if charging else 0,
+            )
+        )
+        pilot_current = int(
+            data.get("charger_pilot_current", 32)
+        ) if charging else 0
+        cs.charger_voltage = voltage
+        cs.charger_actual_current = actual_current
+        cs.charger_pilot_current = pilot_current
+        cs.charger_phases = int(data.get("charger_phases", 1)) if charging else 0
+        cs.charge_current_request = actual_current if charging else 0
+        cs.charge_current_request_max = int(
+            data.get("charge_current_request_max", 32)
+        )
+        cs.charging_amps = actual_current if charging else 0
+        cs.charge_rate_mph = int(round(power * 3.5)) if charging else 0
+        cs.charge_rate_mph_float = float(power * 3.5) if charging else 0.0
+        cs.trip_charging = bool(data.get("trip_charging", False))
+
+        # 预计剩余时间：按 60 kWh 电池估算
+        minutes_full = 0
+        minutes_limit = 0
+        if charging and power > 0:
+            pack_kwh = 60.0
+            minutes_full = int(
+                round((100 - soc) / 100.0 * pack_kwh / power * 60.0)
+            )
+            minutes_limit = int(
+                round(max(0, limit - soc) / 100.0 * pack_kwh / power * 60.0)
+            )
+        cs.minutes_to_full_charge = minutes_full
+        cs.minutes_to_charge_limit = minutes_limit
+
+        # 充电口与线缆
+        cs.charge_port_door_open = charging
+        self._set_variant(
+            cs.conn_charge_cable, "GB_AC" if charging else "SNA", "SNA"
+        )
+        self._set_variant(
+            cs.charge_port_latch,
+            "Engaged" if charging else "Disengaged",
+            "Disengaged",
+        )
+        cs.charge_port_color = 2 if charging else 0  # Green / Off
+        cs.charge_port_cold_weather_mode = bool(
+            data.get("charge_port_cold_weather_mode", False)
+        )
+        cs.charge_cable_unlatched = bool(
+            data.get("charge_cable_unlatched", False)
+        )
+
+        # 充电使能与预约
+        cs.user_charge_enable_request = charging
+        cs.charge_enable_request = charging
+        cs.scheduled_charging_start_time = int(
+            data.get("scheduled_charging_start_time", 0)
+        )
+        cs.scheduled_charging_pending = bool(
+            data.get("scheduled_charging_pending", False)
+        )
+        cs.scheduled_departure_time.seconds = int(
+            data.get("scheduled_departure_time", 0)
+        )
+        cs.scheduled_charging_mode = {
+            "Off": 0,
+            "StartAt": 1,
+            "DepartBy": 2,
+        }.get(str(data.get("scheduled_charging_mode", "Off")), 0)
+        cs.scheduled_charging_start_time_minutes = int(
+            data.get("scheduled_charging_start_time_minutes", 0)
+        )
+        cs.scheduled_departure_time_minutes = int(
+            data.get("scheduled_departure_time_minutes", 0)
+        )
+        cs.preconditioning_enabled = bool(
+            data.get("preconditioning_enabled", False)
+        )
+
+        # 托管充电（本模拟器不模拟光伏/电网调度）
+        cs.managed_charging_active = bool(
+            data.get("managed_charging_active", False)
+        )
+        cs.managed_charging_user_canceled = bool(
+            data.get("managed_charging_user_canceled", False)
+        )
+        cs.managed_charging_start_time = int(
+            data.get("managed_charging_start_time", 0)
+        )
+        solar_state = cs.managed_charging_state.charge_on_solar_state
+        if cs.managed_charging_active:
+            solar_state.charging_on_anything.SetInParent()
+        else:
+            solar_state.not_allowed.SetInParent()
         cs.timestamp.seconds = now
 
     def _fill_climate_state(self, cs, data: dict, now: int) -> None:
@@ -192,11 +369,51 @@ class Dispatcher:
         cs.outside_temp_celsius = float(data.get("outside_temp", 0.0))
         cs.driver_temp_setting = 22.0
         cs.passenger_temp_setting = 22.0
+        cs.left_temp_direction = int(data.get("left_temp_direction", 0))
+        cs.right_temp_direction = int(data.get("right_temp_direction", 0))
+        cs.is_front_defroster_on = bool(
+            data.get("is_front_defroster_on", False)
+        )
+        cs.is_rear_defroster_on = bool(data.get("is_rear_defroster_on", False))
         cs.is_climate_on = self.climate_on
         cs.is_auto_conditioning_on = self.climate_on
         cs.fan_status = 3 if self.climate_on else 0
         cs.min_avail_temp_celsius = 15.0
         cs.max_avail_temp_celsius = 28.0
+
+        seat_keys = (
+            "seat_heater_left",
+            "seat_heater_right",
+            "seat_heater_rear_left",
+            "seat_heater_rear_right",
+            "seat_heater_rear_center",
+            "seat_heater_rear_right_back",
+            "seat_heater_rear_left_back",
+            "seat_heater_third_row_right",
+            "seat_heater_third_row_left",
+        )
+        for key in seat_keys:
+            value = max(0, min(3, int(data.get(key, 0))))
+            setattr(cs, key, value)
+
+        cs.battery_heater = bool(data.get("battery_heater", False))
+        cs.battery_heater_no_power = bool(
+            data.get("battery_heater_no_power", False)
+        )
+        cs.steering_wheel_heater = bool(
+            data.get("steering_wheel_heater", False)
+        )
+        cs.wiper_blade_heater = bool(data.get("wiper_blade_heater", False))
+        cs.side_mirror_heaters = bool(data.get("side_mirror_heaters", False))
+        cs.is_preconditioning = bool(data.get("is_preconditioning", False))
+        cs.remote_heater_control_enabled = bool(
+            data.get("remote_heater_control_enabled", True)
+        )
+        self._set_variant(
+            cs.climate_keeper_mode,
+            str(data.get("climate_keeper_mode", "Off")),
+            "Off",
+        )
         cs.timestamp.seconds = now
 
     def _fill_closures_state(self, cl, data: dict, now: int) -> None:
@@ -206,6 +423,22 @@ class Dispatcher:
         cl.door_open_passenger_rear = bool(data.get("door_open_rr", False))
         cl.door_open_trunk_front = bool(data.get("door_open_trunk_front", False))
         cl.door_open_trunk_rear = bool(data.get("door_open_trunk_rear", False))
+        cl.window_open_driver_front = bool(data.get("window_open_fl", False))
+        cl.window_open_passenger_front = bool(
+            data.get("window_open_fr", False)
+        )
+        cl.window_open_driver_rear = bool(data.get("window_open_rl", False))
+        cl.window_open_passenger_rear = bool(
+            data.get("window_open_rr", False)
+        )
+        self._set_variant(
+            cl.sun_roof_state,
+            str(data.get("sun_roof_state", "Closed")),
+            "Closed",
+        )
+        cl.sun_roof_percent_open = int(
+            data.get("sun_roof_percent_open", 0)
+        )
         cl.locked = bool(data.get("locked", False))
         cl.timestamp.seconds = now
 
