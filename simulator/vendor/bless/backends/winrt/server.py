@@ -160,6 +160,11 @@ class BlessServerWinRT(BaseBlessServer):
             assert service_provider is not None
             service_provider.stop_advertising()
         self._advertising = False
+        # 释放独占打开的蓝牙适配器句柄，否则同一进程再次创建
+        # BlessServer（例如切换 VIN 重启广播）会因共享冲突失败。
+        close = getattr(self._adapter, "close", None)
+        if close is not None:
+            close()
 
     async def is_connected(self) -> bool:
         """

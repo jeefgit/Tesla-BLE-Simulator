@@ -2732,17 +2732,22 @@ def parse_client_public(spec: str) -> bytes:
     return raw
 
 
+def derive_ble_name(vin: str) -> str:
+    """由 VIN 计算特斯拉 BLE 广播名：S + sha1(VIN) 前 16 位十六进制 + C。"""
+    try:
+        sha1 = hashlib.sha1(vin.encode('utf-8')).hexdigest()
+        return "S" + sha1[:16] + "C"
+    except Exception:
+        return "Tesla-BLE-Simulation"
+
+
 # ─── 主单线程协程异步服务逻辑 ──────────────────────────────────────
 async def async_main(args, state: TelemetryState, stop_event: threading.Event, log_queue: queue.Queue):
     """
     统一驱动 GUI 及 BLE 服务的单事件循环核心主协程
     """
     vin = state.get_vin()
-    try:
-        sha1 = hashlib.sha1(vin.encode('utf-8')).hexdigest()
-        ble_name = "S" + sha1[:16] + "C"
-    except Exception:
-        ble_name = "Tesla-BLE-Simulation"
+    ble_name = derive_ble_name(vin)
         
     log_queue.put(f"[+] 特斯拉 BLE 广播名: {ble_name} (基于 VIN: {vin})")
     log_queue.put("[+] 正在配置 BLE 外设服务器...")
@@ -2943,18 +2948,56 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
 
             # 3. 处理蓝牙广播开关与动态重启（VIN 更改）
             ble_enabled = state.is_ble_enabled()
-            if not ble_enabled and server is not None:
-                log_queue.put("[System] 用户关闭了 BLE 蓝牙广播...")
+            # 每次只消费一次重启请求，避免被下面的启动分支提前吃掉导致 VIN 变更丢失
+            restart_requested = state.check_restart()
+
+            if not ble_enabled:
+                if server is not None:
+                    log_queue.put("[System] 用户关闭了 BLE 蓝牙广播...")
+                    try:
+                        await server.stop()
+                    except Exception as e:
+                        log_queue.put(f"[-] 停止 BLE 服务时发生异常: {e}")
+                    server = None
+                    state.set_connected(False)
+                if restart_requested:
+                    log_queue.put("[System] 提示: 蓝牙广播当前为关闭状态。已保存新 VIN，开启广播后生效。")
+                    if gui is not None:
+                        gui.btn_restart_ble.config(state="normal", text="应用并重启广播")
+            elif restart_requested:
+                log_queue.put("[System] 正在关闭现有蓝牙服务...")
+                if server is not None:
+                    try:
+                        await server.stop()
+                    except Exception:
+                        pass
+                    server = None
+
+                new_vin = state.get_vin()
+                # 关键：同步更新循环里使用的 ble_name，否则后续关/开广播会退回旧名字
+                new_ble_name = derive_ble_name(new_vin)
+                ble_name = new_ble_name
+                log_queue.put(f"[System] 重新配置蓝牙广播名: {new_ble_name}")
+
+                if crypto_server is not None:
+                    crypto_server.set_vin(new_vin)
+                    crypto_server.reset()
+                    log_queue.put("[CRYPTO] VIN 变更，已清空旧加密会话")
                 try:
-                    await server.stop()
+                    server = await start_ble_server(new_ble_name)
+                    log_queue.put("[+] 广播重启发布成功！等待连接...")
                 except Exception as e:
-                    log_queue.put(f"[-] 停止 BLE 服务时发生异常: {e}")
-                server = None
-                state.set_connected(False)
-            elif ble_enabled and server is None and not state.check_restart():
+                    log_queue.put(f"[-] 蓝牙广播重启失败: {e}")
+                    server = None
+
+                if gui is not None:
+                    gui.btn_restart_ble.config(state="normal", text="应用并重启广播")
+            elif server is None:
                 now_t = time.time()
                 if now_t - last_ble_start_attempt >= 2.0:
                     last_ble_start_attempt = now_t
+                    # 从当前 VIN 现算，避免使用启动时的旧广播名
+                    ble_name = derive_ble_name(state.get_vin())
                     log_queue.put("[System] 正在启动 BLE 蓝牙广播服务...")
                     try:
                         server = await start_ble_server(ble_name)
@@ -2962,41 +3005,6 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
                     except Exception as e:
                         log_queue.put(f"[-] 启动 BLE 广播失败: {e}")
                         server = None
-
-            if state.check_restart():
-                if not ble_enabled:
-                    log_queue.put("[System] 提示: 蓝牙广播当前为关闭状态。已保存新 VIN，开启广播后生效。")
-                    if gui is not None:
-                        gui.btn_restart_ble.config(state="normal", text="应用并重启广播")
-                else:
-                    log_queue.put("[System] 正在关闭现有蓝牙服务...")
-                    if server is not None:
-                        try:
-                            await server.stop()
-                        except Exception:
-                            pass
-                    
-                    new_vin = state.get_vin()
-                    try:
-                        sha1 = hashlib.sha1(new_vin.encode('utf-8')).hexdigest()
-                        new_ble_name = "S" + sha1[:16] + "C"
-                    except Exception:
-                        new_ble_name = "Tesla-BLE-Simulation"
-                    
-                    log_queue.put(f"[System] 重新配置蓝牙广播名: {new_ble_name}")
-                    if crypto_server is not None:
-                        crypto_server.set_vin(new_vin)
-                        crypto_server.reset()
-                        log_queue.put("[CRYPTO] VIN 变更，已清空旧加密会话")
-                    try:
-                        server = await start_ble_server(new_ble_name)
-                        log_queue.put("[+] 广播重启发布成功！等待连接...")
-                    except Exception as e:
-                        log_queue.put(f"[-] 蓝牙广播重启失败: {e}")
-                        server = None
-                    
-                    if gui is not None:
-                        gui.btn_restart_ble.config(state="normal", text="应用并重启广播")
 
             # 4. 加密协议：处理「使会话失效」、配钥授权、白名单删除并发送待回包
             whitelist_removals = state.consume_whitelist_remove_requests()

@@ -23,6 +23,14 @@ function advertisedNameFromVin(vin) {
   return legacyAdvertisedNameFromVin(vin);
 }
 
+// 判断广播名是否像特斯拉车机：新命名以 Tesla 开头，旧命名是 S + 16 位 hex + C。
+// 用于设备选择列表过滤耳机、手表等无关 BLE 设备。
+function isTeslaAdvertisedName(name) {
+  const n = String(name || '').trim();
+  if (!n) return false;
+  return /^tesla(\s|$)/i.test(n) || /^S[0-9a-f]{16}C$/i.test(n);
+}
+
 // 返回需要匹配的全部广播名（新命名 + 旧命名）
 function advertisedNamesFromVin(vin) {
   const v = normalizeVin(vin);
@@ -37,4 +45,5 @@ module.exports = {
   advertisedNameFromVin,
   legacyAdvertisedNameFromVin,
   advertisedNamesFromVin,
+  isTeslaAdvertisedName,
 };

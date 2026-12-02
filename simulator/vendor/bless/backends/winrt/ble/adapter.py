@@ -30,11 +30,16 @@ class BLEAdapter:
 
     def set_local_name(self, local_name: str):
         self._set_registry_name(local_name)
-        self._restart_device()
+        try:
+            self._restart_device()
+        except Exception as exc:
+            # 集成蓝牙驱动可能不支持该 IOCTL；名称已写入注册表，
+            # 但需要用户手动关闭/打开蓝牙（或重启）后才会生效。
+            print(f"[BLE] 蓝牙适配器重载失败（名称可能需重启后生效）: {exc}")
 
     def _set_registry_name(self, local_name: str):
         local_name_key: str = (
-            f"SYSTEM\\ControlSet001\\Enum\\{self._adapter_name}\\Device Parameters"
+            f"SYSTEM\\CurrentControlSet\\Enum\\{self._adapter_name}\\Device Parameters"
         )
         key = OpenKeyEx(
             HKEY_LOCAL_MACHINE, local_name_key, 0, KEY_SET_VALUE
@@ -56,6 +61,27 @@ class BLEAdapter:
         win32file.DeviceIoControl(
             self._dev, control_code, reload_command.to_bytes(4, byteorder="little"), 0
         )
+
+    def close(self):
+        """关闭适配器句柄。
+
+        Bless 每次重启广播都会新建 BLEAdapter，而 CreateFile 使用独占方式
+        （dwShareMode=0）打开设备。若旧句柄不关闭，VIN 变更后重新创建
+        BLEAdapter 会因共享冲突失败，表现为广播名一直不更新。
+        """
+        dev = getattr(self, "_dev", None)
+        if dev is None:
+            return
+        self._dev = None
+        try:
+            dev.Close()
+        except AttributeError:
+            try:
+                win32file.CloseHandle(dev)
+            except Exception:
+                pass
+        except Exception:
+            pass
 
 
 def get_bluetooth_adapter() -> str:

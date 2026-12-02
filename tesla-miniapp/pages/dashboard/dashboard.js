@@ -722,7 +722,7 @@ Page({
       if (this._scanSeq !== seq) return;
       this.setData({
         'scan.devices': withScanSuggestions(list.map(formatScanDevice), targets),
-        'scan.hint': '扫描中… 已发现 ' + list.length + ' 个设备',
+        'scan.hint': '扫描中… 已发现 ' + list.length + ' 个特斯拉设备',
       });
     }).then((list) => {
       if (this._scanSeq !== seq) return;
@@ -732,11 +732,11 @@ Page({
       if (!isValidVin(vin)) {
         hint = '未配置车辆 VIN，请在 config/index.js 中填写后刷新';
       } else if (!devices.length) {
-        hint = '没有扫描到带名称的 BLE 设备。请确认手机蓝牙已开启、定位权限已允许，车辆在附近并已唤醒。';
+        hint = '没有扫描到特斯拉 BLE 设备。请确认手机蓝牙已开启、定位权限已允许，车辆在附近并已唤醒。';
       } else if (devices.some((d) => d.suggested)) {
         hint = '已找到匹配的设备，轻触即可连接。';
       } else {
-        hint = '未发现名称匹配的设备。若列表中有你的车，直接轻触它连接即可。';
+        hint = '未发现与当前 VIN 匹配的设备。列表中只显示附近的其他特斯拉，轻触你的车即可连接。';
       }
       this.setData({ scan: { active: true, devices, hint } });
     }).catch((e) => {

@@ -3,7 +3,7 @@
 'use strict';
 
 const { UUID, CFG } = require('../config/index');
-const { advertisedNamesFromVin } = require('./advertisedName');
+const { advertisedNamesFromVin, isTeslaAdvertisedName } = require('./advertisedName');
 const { toHex } = require('../utils/bytes');
 
 const STATE = {
@@ -219,17 +219,24 @@ class BleLink {
     return this._targetNamesFor(vin);
   }
 
-  // 扫描所有 BLE 设备供界面手动选择（不按名称过滤）。
-  // onUpdate(list) 会在扫描过程中反复回调，list 项：
-  // { deviceId, name, localName, displayName, RSSI, suggested }
+  // 扫描附近的 BLE 设备供界面手动选择：只保留特斯拉车机（按广播名判断），
+  // 过滤掉耳机、手表、定位信标等无关设备。onUpdate(list) 会在扫描过程中反复回调，
+  // list 项：{ deviceId, name, localName, displayName, RSSI, suggested }
   async scanDevices(vin, timeoutMs, onUpdate) {
     await this._ensureAdapter();
     const targets = this._targetNamesFor(vin);
     const found = new Map();
     let lastEmit = 0;
 
-    const sortList = () => Array.from(found.values()).sort(
-      (a, b) => (b.suggested ? 1 : 0) - (a.suggested ? 1 : 0) || b.RSSI - a.RSSI);
+    // 固定按名称排序：RSSI 每次广播都会变，若参与排序列表会不停跳动。
+    // 名称相同时再用 deviceId 兜底，保证顺序稳定。
+    const nameKeyOf = (d) => String(d.displayName || d.localName || d.name || '').trim().toLowerCase();
+    const sortList = () => Array.from(found.values()).sort((a, b) => {
+      const ka = nameKeyOf(a);
+      const kb = nameKeyOf(b);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return String(a.deviceId).localeCompare(String(b.deviceId));
+    });
 
     const emit = (force) => {
       if (!onUpdate) return;
@@ -250,6 +257,10 @@ class BleLink {
         const name = d.name || (prev && prev.name) || '';
         const localName = d.localName || (prev && prev.localName) || '';
         if (!name && !localName) continue; // 未命名设备无法在界面上识别
+        // 只保留特斯拉车机；targets 额外包含 config.BLE_NAME 自定义名，避免误伤模拟器
+        const isTesla = isTeslaAdvertisedName(name) || isTeslaAdvertisedName(localName)
+          || nameMatches(name, targets) || nameMatches(localName, targets);
+        if (!isTesla) continue;
         const suggested = nameMatches(name, targets) || nameMatches(localName, targets);
         found.set(d.deviceId, {
           deviceId: d.deviceId,
@@ -264,7 +275,7 @@ class BleLink {
       if (changed) emit(false);
     };
 
-    this._log('[scan] 扫描所有 BLE 设备（目标名 ' + targets.join(' / ') + '）');
+    this._log('[scan] 扫描附近特斯拉 BLE 设备（目标名 ' + targets.join(' / ') + '）');
     return new Promise((resolve, reject) => {
       let done = false;
       const finish = (fn, arg) => {
