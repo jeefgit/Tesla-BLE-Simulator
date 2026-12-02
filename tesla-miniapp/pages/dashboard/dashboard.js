@@ -219,6 +219,7 @@ Page({
     clearInterval(this._clockTimer);
     clearTimeout(this._speedCommitTimer);
     clearTimeout(this._resumeConnectTimer);
+    clearTimeout(this._pairHideTimer);
     this._redrawTimer = null;
     this._clockTimer = null;
     this._resumeConnectTimer = null;
@@ -429,7 +430,16 @@ Page({
       case 'session':
         if (ev.ok) {
           this._pairDeadline = 0;
-          this.setPair({ active: false });
+          if (this.data.pair.active && this.data.pair.phase === 'ok') {
+            // 保持「配钥成功」提示，避免会话就绪事件立刻把浮层关掉
+            this.setPair({ sub: '配钥完成，加密会话已建立' });
+            clearTimeout(this._pairHideTimer);
+            this._pairHideTimer = setTimeout(() => {
+              if (this.data.pair.phase === 'ok') this.setPair({ active: false });
+            }, 2500);
+          } else {
+            this.setPair({ active: false });
+          }
           this.setData({ stateText: 'ready · 加密会话' });
         } else this.pushLog('会话失败: ' + (ev.reason || ''), true);
         break;
@@ -485,7 +495,10 @@ Page({
       case 'ok':
         this._pairDeadline = 0;
         this.setPair({ phase: 'ok', title: '配钥成功', sub: '正在重新建立加密会话…' });
-        setTimeout(() => { if (this.data.pair.phase === 'ok') this.setPair({ active: false }); }, 2500);
+        clearTimeout(this._pairHideTimer);
+        this._pairHideTimer = setTimeout(() => {
+          if (this.data.pair.phase === 'ok') this.setPair({ active: false });
+        }, 2500);
         break;
       case 'failed':
         this._pairDeadline = 0;

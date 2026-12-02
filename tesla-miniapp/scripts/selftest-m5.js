@@ -1,4 +1,4 @@
-// M5 自测：辅助轮询调度（每 30s 整批连续抓取两组：charge+tire / location+climate）
+// M5 自测：辅助轮询调度（每 30s 整批连续抓取三组：charge / tire / location+climate）
 //        + CarServer 五类状态解码入 vstate + UI 模型（ETA/门/胎压/温度）+ 配钥事件流
 // 运行：node scripts/selftest-m5.js
 'use strict';
@@ -146,35 +146,42 @@ const vstate = new VehicleState();
   ok(sent.length === 1, '在途未清空时不发新命令（串行化）');
 
   // 1b. 辅助组在途超时 → 放回批次队尾，500ms 后重试（不再推迟整批 30s）
-  client._pollPending = freshPending('charge+tire');
+  client._pollPending = freshPending('charge');
   client._pollPending.sentAt -= CFG.POLL_RESPONSE_TIMEOUT_MS + 100;
   client._nextDriveAt = Date.now() + 100000;
   client.tick();
   ok(client._pollPending === null, '超时后清空在途');
-  ok(client._auxQueue.length === 1 && client._auxQueue[0].label === 'charge+tire',
-    '超时的 charge+tire 回到批次队列');
-  near(client._auxQueue[0].notBefore, Date.now() + CFG.POLL_RETRY_MS, 120, 'charge+tire 重试 notBefore = now+500ms');
+  ok(client._auxQueue.length === 1 && client._auxQueue[0].label === 'charge',
+    '超时的 charge 回到批次队列');
+  near(client._auxQueue[0].notBefore, Date.now() + CFG.POLL_RETRY_MS, 120, 'charge 重试 notBefore = now+500ms');
   ok(sent.length === 1, '退避期内不发新帧');
 
-  // 1c. 批次到点：两组连续发出（charge+tire → location+climate）
+  // 1c. 批次到点：三组连续发出（charge → tire → location+climate）
   client._auxQueue = [];
   client._nextAuxAt = Date.now() - 1;
   client.tick();
-  ok(client._pollPending && client._pollPending.kind === 'charge+tire', '批次首组 charge+tire');
-  ok(client._pollPending.kinds.length === 2, 'charge+tire 带 2 个域');
+  ok(client._pollPending && client._pollPending.kind === 'charge', '批次首组 charge');
+  ok(client._pollPending.kinds.length === 1, 'charge 单独一条（避免与 tire 合并超限）');
   near(client._nextAuxAt, Date.now() + CFG.AUX_POLL_INTERVAL_MS, 120, '批次周期 = now+30s');
+  ok(client._auxQueue.length === 2 && client._auxQueue[0].label === 'tire',
+    'charge 发出后队列剩 tire / location+climate');
+
+  // 1c2. 第一组发完 → 立即发第二组 tire（批次内连续）
+  client._pollPending = null;
+  client.tick();
+  ok(client._pollPending && client._pollPending.kind === 'tire', '批次二组 tire');
   ok(client._auxQueue.length === 1 && client._auxQueue[0].label === 'location+climate',
-    'charge+tire 发出后队列剩 location+climate');
+    'tire 发出后队列剩 location+climate');
 
-  // 1c2. 第一组发完 → 立即发第二组 location+climate（批次内连续）
+  // 1c3. 第二组发完 → 立即发第三组 location+climate
   client._pollPending = null;
   client.tick();
-  ok(client._pollPending && client._pollPending.kind === 'location+climate', '批次二组 location+climate');
+  ok(client._pollPending && client._pollPending.kind === 'location+climate', '批次三组 location+climate');
 
-  // 1c3. location+climate 发完 → 队列排空，不立即重排批次
+  // 1c4. 三组发完 → 队列排空，不立即重排批次
   client._pollPending = null;
   client.tick();
-  ok(!client._pollPending, '两组排空后不会重复立即抓取');
+  ok(!client._pollPending, '三组排空后不会重复立即抓取');
   near(client._nextAuxAt, Date.now() + CFG.AUX_POLL_INTERVAL_MS, 120, '辅助数据每 30s 重新整批抓取');
 
   // 1d. 批次全部排空后 Drive 恢复正常调度
@@ -289,7 +296,7 @@ console.log('4. 配钥事件流');
 
   client._onPairingStatus({ opStatus: 1, terminal: false, info: 0 });
   ev = events[events.length - 1];
-  ok(ev.phase === 'waiting' && ev.waitMs === CFG.PAIR_WAIT_TIMEOUT_MS, 'phase=waiting（waitMs=90s）');
+  ok(ev.phase === 'waiting' && ev.waitMs === CFG.PAIR_WAIT_TIMEOUT_MS, 'phase=waiting（waitMs=30s）');
 
   client._onPairingStatus({ opStatus: 0, terminal: true });
   ev = events[events.length - 1];
@@ -311,6 +318,42 @@ console.log('4. 配钥事件流');
   client.tick();
   ev = events[events.length - 1];
   ok(ev.phase === 'sending' && ev.sends === 1, '重试轮次重新计数');
+
+  // 等待贴卡期间主动握手探测：车端已配对但终态丢失时也能立即感知
+  {
+    const c = new TeslaClient({
+      link: makeFakeLink([]), vstate: new VehicleState(), vin: VIN,
+      privKeyHex: CLIENT_PRIV_HEX, onLog() {}, onEvent: (e) => events.push(e),
+    });
+    const evs = [];
+    c._onEvent = (e) => evs.push(e);
+    c._enterNotPaired();
+    const startedAt = c._pairStartedAt;
+    c._pairProbeAt = Date.now() - 1;
+    c.tick();
+    ok(c._pairProbeInFlight && c.stats.hsSent === 1, '配钥等待 2s 后发送握手探测');
+
+    // 车端仍未登记：不重置配钥轮次/倒计时
+    const info = new pb.PbWriter();
+    const pub = new Uint8Array(65); pub[0] = 0x04;
+    info.putVarint(1, 5);
+    info.putBytes(2, pub);
+    info.putBytes(3, new Uint8Array(16));
+    info.putFixed32(4, 0);
+    info.putVarint(5, 1); // SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST
+    c._handleHandshakeResponse(new Uint8Array(0), { sessionInfo: info.finish(), sessionInfoTag: null });
+    ok(c._notPaired && c._pairStartedAt === startedAt, '探测未配对不重置倒计时/轮次');
+    ok(!c._pairProbeInFlight, '探测响应后允许下一次探测');
+
+    // 车端已完成配对：握手成功 → 立即发 ok + session 事件
+    c._pairProbeAt = Date.now() - 1;
+    c.tick();
+    c._session.completeHandshake = () => ({ ok: true, counter: 1, keyFingerprint: 1 });
+    c._handleHandshakeResponse(new Uint8Array(0), { sessionInfo: new Uint8Array(0), sessionInfoTag: null });
+    ok(!c._notPaired && c._hasSession, '握手成功即退出配钥状态');
+    ok(evs.some((e) => e.type === 'pairing' && e.phase === 'ok'), '探测成功发出配钥成功事件');
+    ok(evs.some((e) => e.type === 'session' && e.ok), '探测成功后建立会话');
+  }
 }
 
 // ── 5. 会话建立后的首轮调度（握手成功 → 辅助类别 400ms 内起步）───

@@ -402,7 +402,7 @@
 
 /* 前备箱 / 后备箱：横向灯条 */
 .door-mark.cap {
-  left: 54%;
+  left: 52.5%;
   width: 26%;
   height: 4rpx;
   transform: translateX(-50%);

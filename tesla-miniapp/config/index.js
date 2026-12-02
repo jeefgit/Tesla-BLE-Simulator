@@ -28,7 +28,7 @@ const CFG = {
   // 数据轮询
   DRIVE_POLL_INTERVAL_MS: 300,
   AUX_POLL_INTERVAL_MS: 30000, // 辅助数据（续航/温度/胎压等）每 30s 整批重新抓取
-  AUX_STAGGER_MS: 7500, // 批次内每组按 7.5s 摊开（charge+tire → location+climate 两组，摊开生效）
+  AUX_STAGGER_MS: 7500, // 批次内每组按 7.5s 摊开（charge / tire / location+climate 三组）
   AUX_DATA_STALE_MS: 126000,
   POLL_RESPONSE_TIMEOUT_MS: 700,
   POLL_RESPONSE_TIMEOUT_MAX_MS: 6000, // 慢链路自适应上限（连续超时/高 RTT 时放宽）
@@ -39,6 +39,10 @@ const CFG = {
   PAIR_MAX_SENDS: 3,
   PAIR_TAP_WINDOW_MS: 30000,
   PAIR_WAIT_TIMEOUT_MS: 30000,
+  // 配钥等待期间主动握手探测：车端完成配对后可能不回终态，靠握手确认白名单
+  // 已生效并立即结束倒计时（间隔越短感知越快，但会增加 BLE 往返）
+  PAIR_PROBE_INTERVAL_MS: 2000,
+  PAIR_PROBE_TIMEOUT_MS: 2500,
   PAIR_ROLE: 2,
   PAIR_FORM_FACTOR: 9,
   COMMAND_TTL_S: 60,

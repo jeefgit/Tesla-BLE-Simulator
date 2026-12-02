@@ -92,12 +92,13 @@ class TeslaClient {
     // 高频轮询：drive 必带，closures 搭车——车门/锁止状态因此从 30s 级刷新
     // 变成 300ms 级（开关门能立刻看到），代价是响应多 ~32B。
     this._driveKinds = ['drive', 'closures'];
-    // 辅助数据批次：每 30s 抓一轮，分两组均衡单帧体积（慢变量）：
-    // charge+tire / location+climate。
-    // 一组 = 一条 GetVehicleData 里带多个子消息，车端一条响应回多个域，
-    // 原来 4 次串行往返压成 1 次高频 + 2 次低频。
+    // 辅助数据批次：每 30s 抓一轮，拆成三组均衡响应体积（慢变量）：
+    // charge / tire / location+climate。
+    // charge 与 tire 一起请求时车端响应会超过单帧上限并回 fault=25，
+    // 所以必须分开；location+climate 体积较小可以共用一条请求。
+    // 一组 = 一条 GetVehicleData 里带多个子消息，车端一条响应回多个域。
     // 会话建立后的首轮一次性发出，让仪表尽快补齐全量数据。
-    this._auxGroups = [['charge', 'tire'], ['location','climate']];
+    this._auxGroups = [['charge'], ['tire'], ['location', 'climate']];
     this._auxQueue = []; // [{ kinds:[...], label, notBefore }]
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
@@ -111,6 +112,10 @@ class TeslaClient {
     this._nextPairAt = 0;
     this._pairWaitNfc = false;
     this._pairWaitLogged = false;
+    // 配钥等待期间的握手探测（车端完成配对后不保证会回终态）
+    this._pairProbeAt = 0;
+    this._pairProbeInFlight = false;
+    this._pairProbeSentAt = 0;
 
     this.stats = { hsSent: 0, hsOk: 0, cmdsSent: 0, respOk: 0, respFail: 0,
       timeouts: 0, staleResp: 0, lastRttMs: 0, decodeFail: 0, dropped: 0, noise: 0 };
@@ -182,6 +187,9 @@ class TeslaClient {
     this._pairWaitLogged = false;
     this._pairStartedAt = 0;
     this._nextPairAt = 0;
+    this._pairProbeAt = 0;
+    this._pairProbeInFlight = false;
+    this._pairProbeSentAt = 0;
     // plain 回退只在同一次连接内判定，断线后重新走加密握手
     if (this._plainMode) {
       this._plainMode = false;
@@ -238,9 +246,12 @@ class TeslaClient {
       }
       if (this._plainMode) return;
 
-      // 配钥流程：add-key-request 8s×3，WAIT 后纯等 90s
+      // 配钥流程：add-key-request 8s×3，WAIT 后等待贴卡（PAIR_WAIT_TIMEOUT_MS）
       if (this._notPaired && CFG.PAIR_ON_DENIED) {
         if (!this._priv) return;
+        // 车端完成配对后不一定主动回终态（真车只在中控确认），
+        // 用低频握手探测白名单是否已生效，成功后立即结束等待。
+        this._maybeProbePairing(now);
         const timedOut = now - this._pairStartedAt > CFG.PAIR_WAIT_TIMEOUT_MS;
         if (this._pairWaitNfc) {
           if (timedOut) {
@@ -341,7 +352,7 @@ class TeslaClient {
   }
 
   // ── 握手 ──────────────────────────────────────────────────────────
-  _sendHandshake() {
+  _sendHandshake(isProbe) {
     if (!this._priv) return;
     this._hsTries++;
     this.stats.hsSent++;
@@ -352,15 +363,30 @@ class TeslaClient {
       ? CFG.HANDSHAKE_RETRY_MS : CFG.HANDSHAKE_RETRY_LONG_MS;
     this._nextHsAt = nowMs() + delay;
     const st = this._link.stats || {};
-    this._log('发送握手请求 #' + this._hsTries + '（已收 ' + (st.rxFrames || 0)
-      + ' 帧/' + (st.rxBytes || 0) + 'B）');
+    this._log((isProbe ? '配钥探测：' : '') + '发送握手请求 #' + this._hsTries + '（已收 '
+      + (st.rxFrames || 0) + ' 帧/' + (st.rxBytes || 0) + 'B）');
     this._send(pb.frameOf(body)).catch((e) => this._log('握手发送失败: ' + e.message));
   }
 
   _handleHandshakeResponse(frame, rm) {
+    // 车端若回显 request_uuid（=challenge），先丢弃过期响应，
+    // 避免配钥探测换了 challenge 后，旧响应把界面重新拉回未配对状态。
+    if (rm.requestUuid && rm.requestUuid.length && this._challenge
+      && !bytesEqual(rm.requestUuid, this._challenge)) {
+      this.stats.staleResp++;
+      this._logThrottled('丢弃过期握手响应（challenge 不匹配）', 5000);
+      return;
+    }
     const res = this._session.completeHandshake(
       this._priv, this._challenge, rm.sessionInfo, rm.sessionInfoTag);
+    const wasNotPaired = this._notPaired;
     if (res.ok) {
+      // 握手成功 = 本机公钥已被车端接受。若此前正在配钥，
+      // 说明车端已完成配对（即使终态回包丢了），立即结束等待。
+      this._pairProbeInFlight = false;
+      this._pairProbeAt = 0;
+      this._notPaired = false;
+      this._pairWaitNfc = false;
       this._hasSession = true;
       this._hsTries = 0;
       this.stats.hsOk++;
@@ -370,13 +396,26 @@ class TeslaClient {
       this._auxQueue = [];
       this._nextAuxAt = nowMs() + 400; // 会话建立后稍作停顿即发起首轮辅助批次
       this._log('握手成功 counter=' + res.counter + ' K=' + (res.keyFingerprint || 0).toString(16));
+      if (wasNotPaired) {
+        this._log('检测到车端已完成配钥，结束等待');
+        this._emit({ type: 'pairing', op: OP_OK, info: 0, terminal: true, phase: 'ok' });
+      }
       this._emit({ type: 'session', ok: true });
     } else if (res.notPaired) {
-      this._log(res.reason);
-      this._enterNotPaired();
+      if (wasNotPaired) {
+        // 配钥探测失败：车端尚未登记本机公钥。保持当前倒计时与发送轮次，
+        // 不能重新走 _enterNotPaired，否则每 2s 重置一次配钥流程。
+        this._pairProbeInFlight = false;
+        this._logThrottled('配钥探测：车端仍未登记本机公钥', 5000);
+      } else {
+        this._log(res.reason);
+        this._enterNotPaired();
+      }
     } else {
+      this._pairProbeInFlight = false;
       this._log('握手失败: ' + res.reason);
-      this._emit({ type: 'session', ok: false, reason: res.reason });
+      // 配钥期间的探测失败不当作会话错误弹日志，避免旧探测响应干扰界面
+      if (!wasNotPaired) this._emit({ type: 'session', ok: false, reason: res.reason });
     }
   }
 
@@ -386,7 +425,24 @@ class TeslaClient {
     this._pairStartedAt = nowMs();
     this._nextPairAt = nowMs() + 200;
     this._pairWaitNfc = false;
+    this._pairWaitLogged = false;
+    this._pairProbeAt = nowMs() + (CFG.PAIR_PROBE_INTERVAL_MS || 2000);
+    this._pairProbeInFlight = false;
+    this._pairProbeSentAt = 0;
     this._emit({ type: 'notPaired' });
+  }
+
+  // 配钥等待中主动握手：本机公钥一旦写入车端白名单，握手会直接成功。
+  // 同一时刻只允许一个探测在途，超时后允许重发，避免旧响应和新 challenge 错配。
+  _maybeProbePairing(now) {
+    if (!this._priv) return;
+    if (this._pairProbeInFlight
+      && now - this._pairProbeSentAt <= (CFG.PAIR_PROBE_TIMEOUT_MS || 2500)) return;
+    if (!this._pairProbeAt || now < this._pairProbeAt) return;
+    this._pairProbeInFlight = true;
+    this._pairProbeSentAt = now;
+    this._pairProbeAt = now + (CFG.PAIR_PROBE_INTERVAL_MS || 2000);
+    this._sendHandshake(true);
   }
 
   // ── 配钥（明文 add-key-request）───────────────────────────────────
@@ -409,17 +465,20 @@ class TeslaClient {
       if (!this._pairWaitLogged) {
         this._pairWaitLogged = true;
         this._pairWaitNfc = true;
-        this._log('车端等待刷卡确认（90s 内轻点钥匙卡）');
+        this._log('车端等待刷卡确认（' + Math.round(CFG.PAIR_WAIT_TIMEOUT_MS / 1000)
+          + 's 内轻点钥匙卡）');
         this._emit({ type: 'pairing', op: st.opStatus, info: st.info, terminal: false,
           phase: 'waiting', waitMs: CFG.PAIR_WAIT_TIMEOUT_MS });
       }
       return;
     }
     if (st.terminal || st.opStatus === OP_OK || st.opStatus === OP_ERROR) {
+      this._pairProbeInFlight = false;
       if (st.opStatus === OP_OK) {
         this._log('配钥成功，重新握手');
         this._notPaired = false;
         this._pairWaitNfc = false;
+        this._pairProbeAt = 0;
         this._nextHsAt = nowMs() + 300;
         this._emit({ type: 'pairing', op: OP_OK, info: 0, terminal: true, phase: 'ok' });
       } else {
@@ -427,6 +486,16 @@ class TeslaClient {
           + '（info=12/5 表示公钥未授权）');
         // 保持 notPaired，允许按轮次重试
         this._pairWaitNfc = false;
+        // info=13（已在白名单）说明车端其实已经配对成功，直接按成功处理，
+        // 避免界面显示「配钥未完成」却又能正常握手的矛盾状态。
+        if (st.info === 13) {
+          this._notPaired = false;
+          this._pairProbeAt = 0;
+          this._nextHsAt = nowMs() + 300;
+          this._log('车端提示公钥已在白名单，按配钥成功处理');
+          this._emit({ type: 'pairing', op: OP_OK, info: 0, terminal: true, phase: 'ok' });
+          return;
+        }
         this._emit({ type: 'pairing', op: st.opStatus, info: st.info, terminal: true,
           phase: 'failed' });
       }
@@ -434,7 +503,7 @@ class TeslaClient {
   }
 
   // ── 加密轮询（drive 高频 + 辅助批次，共用串行化在途保护）───────────
-  // kindOrKinds：域数组（如 ['drive','closures']、['charge','tire']），
+  // kindOrKinds：域数组（如 ['drive','closures']、['location','climate']），
   // 一条请求带多个子消息；含 drive 的那条走高频周期，其余走辅助批次周期。
   _sendPoll(kindOrKinds) {
     if (!this._priv) return;
@@ -578,6 +647,13 @@ class TeslaClient {
 
   _handlePreSession(rm) {
     if (rm.fault !== FAULT_NONE) {
+      if (this._notPaired
+        && (rm.fault === FAULT_UNKNOWN_KEY_ID || rm.fault === FAULT_INACTIVE_KEY)) {
+        // 配钥探测收到「未登记」fault：与 SessionInfo 未配对等价，保持流程不重置
+        this._pairProbeInFlight = false;
+        this._logThrottled('配钥探测：车端仍未登记本机公钥（fault=' + rm.fault + '）', 5000);
+        return;
+      }
       this._logFault(rm.fault, '握手前');
       if (rm.fault === FAULT_UNKNOWN_KEY_ID || rm.fault === FAULT_INACTIVE_KEY) {
         this._enterNotPaired();

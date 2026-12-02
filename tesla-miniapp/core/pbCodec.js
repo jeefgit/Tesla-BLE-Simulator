@@ -468,7 +468,8 @@ function buildHandshakeRequest(pub, routing, challenge) {
 // ── GetVehicleData 加密命令（TeslaCrypto.cpp buildGetVehicleData）──
 // req: { kind, epoch, nonce, counter, expiresAt, tag, routing, pub, flags, uuid }
 // kind: 'drive' | 'charge' | 'climate' | 'closures' | 'tire' | 'location'
-//       也接受数组（如 ['charge','tire']）：一条请求里带多个子消息，车端一条响应回多个域
+//       也接受数组（如 ['location','climate']）：一条请求里带多个子消息，车端一条响应回多个域
+//       注意 charge+tire 合并会超出车端单帧响应上限（fault=25），必须分开请求
 // plain: 明文 CarServer.Action（供会话层加密）；body: 完整 RoutableMessage
 function buildGetVehicleDataAction(kindOrKinds) {
   const kinds = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
