@@ -458,7 +458,8 @@ Page({
     else if (coords) sub = coords + '（位置数据过期）';
     else sub = '位置数据过期';
 
-    this.updateLoc({ state: name ? 'ok' : 'coord', text: text || '--', sub });
+    // 只有「有名称且数据新鲜」才算实时位置（绿点）；过期时退回坐标态
+    this.updateLoc({ state: (name && fresh) ? 'ok' : 'coord', text: text || '--', sub });
   },
 
   // 只在内容变化时 setData，避免 drive 300ms 快照触发无意义的渲染
@@ -468,16 +469,21 @@ Page({
     this.setLoc(next);
   },
 
-  // 点击定位块：显示车机原始坐标；没有坐标时提示先连接车机
+  // 点击定位块：弹出车机原始坐标；没有坐标时按是否有位置名称给出提示
   tapLocation() {
     const vs = this._vstate.get();
     const lat = vs.snap.latitude;
     const lng = vs.snap.longitude;
     if (lat === null || lng === null || !isFinite(lat) || !isFinite(lng)) {
-      this.updateLoc({ state: 'idle', text: '--', sub: '请先连接车机以获取位置' });
+      // 有名称但不带坐标时（部分车型），保留界面上的名称，只提示坐标不可用
+      const name = typeof vs.snap.locationName === 'string' ? vs.snap.locationName.trim() : '';
+      if (name) {
+        wx.showToast({ title: '车机未提供坐标', icon: 'none' });
+      } else {
+        this.updateLoc({ state: 'idle', text: '--', sub: '请先连接车机以获取位置' });
+      }
       return;
     }
-    this.refreshLocationFromVState();
     wx.showToast({ title: fmtCoord(lat) + ', ' + fmtCoord(lng), icon: 'none' });
   },
 
