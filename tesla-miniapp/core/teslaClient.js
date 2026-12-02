@@ -118,21 +118,27 @@ class TeslaClient {
     this._lastDropLogAt = 0;
     this._timer = null;
     this._started = false;
+    this._hooked = false; // link 监听只注册一次，stop() 后仍可 start() 恢复
   }
 
   get hasSession() { return this._hasSession; }
 
   // ── 生命周期 ──────────────────────────────────────────────────────
+  // start() 可重复调用：小程序切后台 stop() 后，回前台再 start() 恢复轮询。
+  // link 监听只在首次注册，避免恢复后同一帧被处理多次。
   start() {
-    if (this._started) return;
-    this._started = true;
-    this._link.on('state', (s) => this._onLinkState(s));
-    this._link.on('bytes', (b) => this.onBytes(b));
-    this._timer = setInterval(() => this.tick(), TICK_MS);
-    if (!this._priv) {
-      this._log('私钥未配置（config/secret.js），加密握手不可用');
-      this._emit({ type: 'error', message: 'NO_KEY' });
+    if (!this._hooked) {
+      this._hooked = true;
+      this._link.on('state', (s) => this._onLinkState(s));
+      this._link.on('bytes', (b) => this.onBytes(b));
+      if (!this._priv) {
+        this._log('私钥未配置（config/secret.js），加密握手不可用');
+        this._emit({ type: 'error', message: 'NO_KEY' });
+      }
     }
+    if (this._timer) return;
+    this._started = true;
+    this._timer = setInterval(() => this.tick(), TICK_MS);
   }
 
   stop() {

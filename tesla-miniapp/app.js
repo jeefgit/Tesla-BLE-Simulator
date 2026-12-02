@@ -6,9 +6,11 @@ App({
     // 全局配置挂到 app 上，页面通过 getApp().globalData 读取
     this.globalData.config = config;
     this.globalData._appCleanups = [];
+    this.globalData._appResumes = [];
   },
 
-  // 小程序切后台：断开 BLE，避免手机持续耗电（位置由车机 BLE LocationState 主动获取，不再持续定位）
+  // 小程序切后台：暂停 BLE 轮询并断开连接，避免手机持续耗电
+  // （位置由车机 BLE LocationState 主动获取，不再持续定位）
   onHide() {
     const list = this.globalData._appCleanups || [];
     for (let i = 0; i < list.length; i++) {
@@ -16,9 +18,13 @@ App({
     }
   },
 
-  // 小程序恢复前台：空实现即可
-  // BleLink 有自动重连机制，位置数据随 BLE 轮询自动恢复
-  onShow() {},
+  // 小程序恢复前台：把 onHide 里暂停掉的东西重新启动（定时器 / 轮询 / BLE 重连）
+  onShow() {
+    const list = this.globalData._appResumes || [];
+    for (let i = 0; i < list.length; i++) {
+      try { list[i](); } catch (e) { /* 单个恢复失败不影响其他 */ }
+    }
+  },
 
   // 未捕获异常 / Promise 拒绝统一打印，便于在控制台定位
   onError(err) {
@@ -32,5 +38,6 @@ App({
   globalData: {
     config: null,
     _appCleanups: null,
+    _appResumes: null,
   },
 });

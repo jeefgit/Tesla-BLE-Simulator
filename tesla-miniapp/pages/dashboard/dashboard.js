@@ -83,6 +83,8 @@ Page({
   },
 
   onLoad() {
+    // 切后台时 _pauseForBackground 会置 true，回前台 _resumeFromBackground 恢复
+    this._paused = false;
     // 读上次连过的车 → 有 deviceId 则启动后自动重连，没有则让用户手动选择
     this._lastVehicle = readLastVehicle();
     const vin = String((this._lastVehicle && this._lastVehicle.vin)
@@ -151,10 +153,12 @@ Page({
 
   onReady() {
     this.render();
-    this._redrawTimer = setInterval(() => this.render(), REDRAW_MS);
+    this._startTimers();
   },
 
   onShow() {
+    // 从后台/其他应用回来：恢复定时器、轮询和 BLE 重连
+    this._resumeFromBackground();
     this.refreshLocationFromVState();
   },
 
@@ -172,31 +176,111 @@ Page({
   _registerAppCleanup() {
     try {
       const app = getApp();
-      const list = app.globalData._appCleanups = app.globalData._appCleanups || [];
-      const fn = () => this._fullCleanup();
-      list.push(fn);
-      this._appCleanupFn = fn;
+      const g = app.globalData;
+      const cleanups = g._appCleanups = g._appCleanups || [];
+      const resumes = g._appResumes = g._appResumes || [];
+      const pauseFn = () => this._pauseForBackground();
+      const resumeFn = () => this._resumeFromBackground();
+      cleanups.push(pauseFn);
+      resumes.push(resumeFn);
+      this._appCleanupFn = pauseFn;
+      this._appResumeFn = resumeFn;
     } catch (e) { /* App 未就绪时忽略 */ }
   },
 
   _unregisterAppCleanup() {
-    if (!this._appCleanupFn) return;
     try {
-      const list = getApp().globalData._appCleanups;
-      if (list) {
-        const idx = list.indexOf(this._appCleanupFn);
-        if (idx >= 0) list.splice(idx, 1);
+      const g = getApp().globalData;
+      const cleanups = g._appCleanups;
+      if (cleanups && this._appCleanupFn) {
+        const i = cleanups.indexOf(this._appCleanupFn);
+        if (i >= 0) cleanups.splice(i, 1);
+      }
+      const resumes = g._appResumes;
+      if (resumes && this._appResumeFn) {
+        const j = resumes.indexOf(this._appResumeFn);
+        if (j >= 0) resumes.splice(j, 1);
       }
     } catch (e) { /* 忽略 */ }
     this._appCleanupFn = null;
+    this._appResumeFn = null;
   },
 
-  // 完整清理：定时器 + BLE 扫描 + 客户端轮询 + 断开连接
-  _fullCleanup() {
+  _startTimers() {
+    clearInterval(this._redrawTimer);
+    clearInterval(this._clockTimer);
+    this.updateClock();
+    this._clockTimer = setInterval(() => this.updateClock(), 1000);
+    this._redrawTimer = setInterval(() => this.render(), REDRAW_MS);
+  },
+
+  _clearTimers() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
     clearTimeout(this._speedCommitTimer);
+    clearTimeout(this._resumeConnectTimer);
+    this._redrawTimer = null;
+    this._clockTimer = null;
+    this._resumeConnectTimer = null;
+  },
+
+  // 切后台：断开 BLE、停掉定时器省电，但保留 BleLink/TeslaClient 实例，
+  // 回前台时由 _resumeFromBackground 重新启动（旧实现直接永久销毁，导致回前台卡死）
+  _pauseForBackground() {
+    if (this._paused) return;
+    this._paused = true;
+    this._clearTimers();
     this._scanSeq = (this._scanSeq || 0) + 1;
+    this._scanning = false;
+    this._autoConnecting = false;
+    this._pairDeadline = 0;
+    // 关闭扫描/配钥浮层，避免回前台后全屏遮罩挡住所有点击
+    const patch = {};
+    if (this.data.scan.active) patch['scan.active'] = false;
+    if (this.data.pair.active) patch['pair.active'] = false;
+    if (Object.keys(patch).length) this.setData(patch);
+    if (this._link) this._link.stopScanNow();
+    if (this._client) this._client.stop();
+    if (this._link) this._link.disconnect();
+  },
+
+  // 回前台：恢复定时器 + 轮询，并自动重连上次的车机
+  _resumeFromBackground() {
+    if (!this._paused) return;
+    this._paused = false;
+    this._startTimers();
+    if (this._client) this._client.start();
+    this.render();
+    this._scheduleResumeConnect();
+    this.pushLog('回到前台，恢复仪表');
+  },
+
+  // 后台断开是异步的，等链路真正回到 idle 再发起重连，避免两条流程打架
+  _scheduleResumeConnect() {
+    clearTimeout(this._resumeConnectTimer);
+    let tries = 0;
+    const attempt = () => {
+      this._resumeConnectTimer = null;
+      if (this._paused) return;
+      if (!this._lastVehicle || !this._lastVehicle.deviceId) return; // 没连过就等用户手动选择
+      const state = this._link ? this._link.state : 'idle';
+      if (state === 'ready' || state === 'connecting' || state === 'scanning' || state === 'reconnecting') return;
+      if (state !== 'idle') {
+        if (tries++ < 20) this._resumeConnectTimer = setTimeout(attempt, 300);
+        return;
+      }
+      this.autoConnectLast();
+    };
+    this._resumeConnectTimer = setTimeout(attempt, 300);
+  },
+
+  // 页面卸载：先注销 App 层的回调，防止重复调用，再执行真正的销毁
+  _fullCleanup() {
+    this._paused = true;
+    this._clearTimers();
+    this._scanSeq = (this._scanSeq || 0) + 1;
+    this._scanning = false;
+    this._autoConnecting = false;
     if (this._link) this._link.stopScanNow();
     if (this._client) this._client.stop();
     if (this._link) this._link.disconnect();

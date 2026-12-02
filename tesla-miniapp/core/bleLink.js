@@ -29,6 +29,25 @@ function uuidNorm(u) {
   return String(u || '').toUpperCase();
 }
 
+// 后台/异常场景下 wx API 可能一直不回调，挂一个超时兜底，保证流程能继续往下走
+function withTimeout(promise, ms) {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      resolve();
+    }, ms);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    promise.then(finish, finish);
+  });
+}
+
 // 广播名比较：忽略大小写和空格（不同平台可能把 "Tesla 571213" 读成 "Tesla571213"）
 function nameNorm(n) {
   return String(n || '').replace(/\s+/g, '').toUpperCase();
@@ -310,6 +329,7 @@ class BleLink {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        this._scanCancel = null;
         wx.offBluetoothDeviceFound();
         this._stopScan();
         fn(arg);
@@ -329,6 +349,8 @@ class BleLink {
         finish(reject, new Error('扫描超时（' + timeoutMs / 1000 + 's），未发现 '
           + targets.join(' 或 ') + hint));
       }, timeoutMs);
+
+      this._scanCancel = () => finish(resolve, null);
 
       // 先注册监听再开扫描，避免漏掉扫描启动瞬间上报的设备
       wx.onBluetoothDeviceFound((res) => {
@@ -442,6 +464,8 @@ class BleLink {
       await this._ensureAdapter();
       const dev = await this._scan(targetNames, CFG.CONNECT_TIMEOUT_MS);
       if (gen !== this._gen) return;
+      // 扫描被 stopScanNow 主动取消：不算失败，安静收尾
+      if (!dev) { this._setState(STATE.IDLE, '扫描已取消'); return; }
       this._deviceId = dev.deviceId;
       this._setState(STATE.CONNECTING, 'deviceId=' + dev.deviceId);
       await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 8000 });
@@ -544,6 +568,7 @@ class BleLink {
     await this._ensureAdapter();
     const dev = await this._scan(targetNames, CFG.CONNECT_TIMEOUT_MS);
     if (gen !== this._gen) return;
+    if (!dev) return; // 扫描被主动取消，停止本轮重连
     this._deviceId = dev.deviceId;
     await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 8000 });
     if (gen !== this._gen) return;
@@ -618,9 +643,9 @@ class BleLink {
     const id = this._deviceId;
     this._deviceId = null;
     if (id) {
-      try { await wxp(wx.closeBLEConnection, { deviceId: id }); } catch (e) { /* 忽略 */ }
+      try { await withTimeout(wxp(wx.closeBLEConnection, { deviceId: id }), 1500); } catch (e) { /* 忽略 */ }
     }
-    try { await wxp(wx.closeBluetoothAdapter); } catch (e) { /* 忽略 */ }
+    try { await withTimeout(wxp(wx.closeBluetoothAdapter), 1500); } catch (e) { /* 忽略 */ }
     // 适配器已关闭，下次 openBluetoothAdapter 后需要重新注册全局监听
     this._globalHooksInstalled = false;
     this._setState(STATE.IDLE, '已断开');
