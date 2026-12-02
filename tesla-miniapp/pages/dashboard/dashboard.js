@@ -52,8 +52,30 @@ function formatScanDevice(d) {
     title: primary || '(未命名设备)',
     meta: [secondary, d.deviceId].filter(Boolean).join(' · '),
     rssiText: typeof d.RSSI === 'number' && d.RSSI > -127 ? d.RSSI + ' dBm' : '',
+    name: d.name || '',
+    localName: d.localName || '',
     suggested: !!d.suggested,
   };
+}
+
+function normalizeVin(v) {
+  return String(v || '').trim().toUpperCase();
+}
+
+function isValidVin(v) {
+  return /^[A-HJ-NPR-Z0-9]{11,17}$/.test(v);
+}
+
+// 按当前 VIN 重新标记「推荐」设备（用户改 VIN 后无需重新扫描）
+function withScanSuggestions(devices, targets) {
+  const list = (targets || []).map((n) => String(n || '').trim().toUpperCase());
+  return (devices || []).map((d) => {
+    const name = String(d.name || '').trim().toUpperCase();
+    const localName = String(d.localName || '').trim().toUpperCase();
+    const suggested = !!((name && list.indexOf(name) >= 0)
+      || (localName && list.indexOf(localName) >= 0));
+    return Object.assign({}, d, { suggested });
+  });
 }
 
 // ── 当前位置 ──────────────────────────────────────────────────────
@@ -87,8 +109,10 @@ Page({
     this._paused = false;
     // 读上次连过的车 → 有 deviceId 则启动后自动重连，没有则让用户手动选择
     this._lastVehicle = readLastVehicle();
-    const vin = String((this._lastVehicle && this._lastVehicle.vin)
-      || wx.getStorageSync(STORAGE_VIN) || config.CFG.VIN || '').trim().toUpperCase();
+    // config.CFG.VIN 显式配置优先，换车时改 config 后刷新扫描列表即可生效
+    const vin = normalizeVin(config.CFG.VIN
+      || wx.getStorageSync(STORAGE_VIN)
+      || (this._lastVehicle && this._lastVehicle.vin));
     this.setData({ vin });
     this.updateClock();
     this._clockTimer = setInterval(() => this.updateClock(), 1000);
@@ -613,10 +637,18 @@ Page({
     else this.tapConnect();
   },
 
+  // 当前应使用的 VIN：config 显式配置优先（换车时改这里），
+  // 其次 storage / 上次连过的车。每次打开或刷新扫描列表都会重新读取。
+  resolveVin() {
+    return normalizeVin(config.CFG.VIN
+      || wx.getStorageSync(STORAGE_VIN)
+      || (this._lastVehicle && this._lastVehicle.vin));
+  },
+
   normalizedVin() {
-    const vin = String(this.data.vin || '').trim().toUpperCase();
+    const vin = normalizeVin(this.data.vin);
     if (vin !== this.data.vin) this.setData({ vin });
-    if (!/^[A-HJ-NPR-Z0-9]{11,17}$/.test(vin)) {
+    if (!isValidVin(vin)) {
       this.pushLog('VIN 格式不合法：' + vin, true);
       return '';
     }
@@ -624,8 +656,6 @@ Page({
   },
 
   tapConnect() {
-    const vin = this.normalizedVin();
-    if (!vin) return;
     // 手动连接优先：先终止启动时的自动重连，避免两条流程并发
     if (this._autoConnecting) {
       this._autoConnecting = false;
@@ -667,28 +697,41 @@ Page({
     });
   },
 
-  // 扫描所有 BLE 设备并列出，由用户手动选择要连接的车
+  // 扫描所有 BLE 设备并列出，由用户手动选择要连接的车。
+  // 每次打开/刷新都会重新读取 VIN，改完 config 后直接刷新列表即可生效。
   startScan() {
-    const vin = this.normalizedVin();
-    if (!vin) return;
+    const vin = this.resolveVin();
+    if (vin && vin !== this.data.vin) {
+      this.setData({ vin });
+      if (this._client) this._client.setVin(vin);
+      this.pushLog('VIN 已刷新：' + vin);
+    }
+    const targets = vin ? this._link.targetNamesFor(vin) : [];
     const seq = (this._scanSeq || 0) + 1;
     this._scanSeq = seq;
     this._scanning = true;
     this.setData({
-      scan: { active: true, devices: [], hint: '正在扫描附近的 BLE 设备…' },
+      scan: {
+        active: true, devices: [],
+        hint: isValidVin(vin)
+          ? '正在扫描附近的 BLE 设备…'
+          : '未配置车辆 VIN，请在 config/index.js 中填写后刷新',
+      },
     });
     this._link.scanDevices(vin, 10000, (list) => {
       if (this._scanSeq !== seq) return;
       this.setData({
-        'scan.devices': list.map(formatScanDevice),
+        'scan.devices': withScanSuggestions(list.map(formatScanDevice), targets),
         'scan.hint': '扫描中… 已发现 ' + list.length + ' 个设备',
       });
     }).then((list) => {
       if (this._scanSeq !== seq) return;
       this._scanning = false;
-      const devices = list.map(formatScanDevice);
+      const devices = withScanSuggestions(list.map(formatScanDevice), targets);
       let hint;
-      if (!devices.length) {
+      if (!isValidVin(vin)) {
+        hint = '未配置车辆 VIN，请在 config/index.js 中填写后刷新';
+      } else if (!devices.length) {
         hint = '没有扫描到带名称的 BLE 设备。请确认手机蓝牙已开启、定位权限已允许，车辆在附近并已唤醒。';
       } else if (devices.some((d) => d.suggested)) {
         hint = '已找到匹配的设备，轻触即可连接。';
@@ -722,6 +765,7 @@ Page({
 
   tapPickDevice(e) {
     const deviceId = e.currentTarget.dataset.id;
+    // 以打开/刷新扫描列表时解析出的 VIN 为准
     const vin = this.normalizedVin();
     if (!deviceId || !vin) return;
     const dev = (this.data.scan.devices || []).find((d) => d.deviceId === deviceId);
@@ -729,8 +773,12 @@ Page({
     this._scanning = false;
     this._link.stopScanNow();
     this.setData({ 'scan.active': false });
+    if (this._client) this._client.setVin(vin);
     this._pendingDeviceName = dev ? dev.title : '';
-    this.pushLog('手动连接：' + (dev ? dev.title : deviceId));
+    if (dev && dev.title && !dev.suggested) {
+      this.pushLog('提示：设备广播名与 VIN 推导名不一致，若握手失败请先核对 VIN');
+    }
+    this.pushLog('手动连接：' + (dev ? dev.title : deviceId) + '（VIN ' + vin + '）');
     this._link.connectDevice(deviceId, vin)
       .catch((err) => {
         this._pendingDeviceName = '';

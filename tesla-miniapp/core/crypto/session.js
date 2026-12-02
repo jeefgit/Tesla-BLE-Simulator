@@ -166,7 +166,9 @@ class TeslaSession {
     const meta = sessionInfoMetadata(this.vin, challenge);
     const expected = hmacSha256(sessionInfoKey, concat([meta, sessionInfoBytes]));
     if (!constantTimeEquals(expected, tagBytes)) {
-      return { ok: false, reason: '握手响应 HMAC 校验失败' };
+      // 个人化字段是车辆 VIN：连别的车时若仍用旧 VIN，HMAC 会一直对不上
+      return { ok: false, reason: '握手响应 HMAC 校验失败（当前 VIN=' + this.vin
+        + '，请确认填的是这辆车的 VIN）' };
     }
 
     this.sharedKey = sharedKey;

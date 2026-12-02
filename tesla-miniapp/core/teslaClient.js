@@ -147,6 +147,17 @@ class TeslaClient {
 
   get hasSession() { return this._hasSession; }
 
+  // 切换车辆 VIN：握手/加密的个人化字段都用 VIN，换车时必须同步更新。
+  // 会清空当前会话并重新握手，调用方应先重连到新设备。
+  setVin(vin) {
+    const v = String(vin || '').trim().toUpperCase();
+    if (!v || v === this._vin) return;
+    this._vin = v;
+    this._session = new sessionCrypto.TeslaSession(v);
+    this._resetCryptoState();
+    if (this._link.state === STATE.READY) this._nextHsAt = nowMs() + 300;
+  }
+
   // ── 生命周期 ──────────────────────────────────────────────────────
   // start() 可重复调用：小程序切后台 stop() 后，回前台再 start() 恢复轮询。
   // link 监听只在首次注册，避免恢复后同一帧被处理多次。

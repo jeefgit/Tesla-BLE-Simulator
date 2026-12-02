@@ -3157,7 +3157,7 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Tesla BLE HMI Windows Simulator Control Server")
     parser.add_argument("--nogui", action="store_true", help="强制在纯命令行模式下运行（不启动 Tkinter 界面）")
-    parser.add_argument("--vin", type=str, default="LRWYGCFJ8RC571213", help="设定模拟车型的 17 位 VIN 识别号（默认: LRWYGCFJ8RC571213）")
+    parser.add_argument("--vin", type=str, default="LRWYGCFJ8RC571214", help="设定模拟车型的 17 位 VIN 识别号（默认: LRWYGCFJ8RC571213）")
     parser.add_argument("--bumble", action="store_true", help="使用 Bumble (CSR8510 USB HCI) 硬件物理广播模式")
     parser.add_argument(
         "--bless",
