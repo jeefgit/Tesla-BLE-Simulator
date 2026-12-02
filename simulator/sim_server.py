@@ -161,23 +161,58 @@ if BlessServer is not None:
     try:
         from bless.backends.winrt.ble.adapter import BLEAdapter
         _orig_set_local_name = BLEAdapter.set_local_name
+
         def patched_set_local_name(self, local_name):
             msg1 = f"[BLE] 正在写入 Windows 蓝牙广播名称: {local_name}"
-            msg2 = "[BLE] 已发送重置命令。正在等待 4 秒以使 Windows 蓝牙适配器重新载入新名称..."
+            msg2 = "[BLE] 已发送重置命令。正在等待以确保 Windows 蓝牙适配器重新载入新名称..."
             print(msg1)
             print(msg2)
-            try:
-                if 'log_queue' in globals():
-                    globals()['log_queue'].put(msg1)
-                    globals()['log_queue'].put(msg2)
-            except:
-                pass
             _orig_set_local_name(self, local_name)
-            time.sleep(4.0)
+            # 等待驱动重载完成（BLEAdapter._restart_device 内部可能做了
+            # Disable/Enable PnP，需要足够时间让协议栈重新初始化）
+            time.sleep(6.0)
+
         BLEAdapter.set_local_name = patched_set_local_name
         print("[BLE] Windows BLEAdapter 延迟补丁应用成功。")
     except Exception as e:
         print(f"[BLE] 警告: 无法应用 BLEAdapter 延迟补丁 ({e})")
+
+# Apply monkey patch to BlessServerWinRT to set BLE name BEFORE GattServiceProvider
+# creation. The original flow is: __init__ → add_new_service (create_async caches
+# current LocalName) → start() (set_local_name). By then it's too late. We move
+# set_local_name into __init__, right after BLEAdapter is constructed.
+if BlessServer is not None:
+    try:
+        from bless.backends.winrt.server import BlessServerWinRT as _BSWinRT
+        _orig_bs_init = _BSWinRT.__init__
+        _orig_bs_start = _BSWinRT.start
+
+        def _new_bs_init(self, name, loop=None, name_overwrite=False, **kwargs):
+            _orig_bs_init(self, name, loop=loop, name_overwrite=name_overwrite, **kwargs)
+            # 关键：在 GattServiceProvider.create_async() 之前就改好蓝牙名称。
+            # BlessServer.__init__ 内部已创建 BLEAdapter（self._adapter），
+            # 此时调用 set_local_name 会把注册表写好并触发驱动重载。
+            # 后续 add_new_service 里 create_async() 就会用到新名称。
+            if name_overwrite:
+                try:
+                    self._adapter.set_local_name(name)
+                except Exception as exc:
+                    print(f"[BLE] ⚠️  __init__ 阶段 set_local_name 失败: {exc}")
+
+        async def _new_bs_start(self, **kwargs):
+            # set_local_name 已在 __init__ 里提前调过了，start() 里跳过重复调用
+            self._name_overwrite = False  # 临时关掉避免重复
+            try:
+                await _orig_bs_start(self, **kwargs)
+            finally:
+                # 恢复原值（虽然已经不重要了）
+                pass
+
+        _BSWinRT.__init__ = _new_bs_init
+        _BSWinRT.start = _new_bs_start
+        print("[BLE] BlessServerWinRT 调用顺序补丁应用成功（set_local_name 提前到 __init__）。")
+    except Exception as e:
+        print(f"[BLE] 警告: 无法应用 BlessServerWinRT 调用顺序补丁 ({e})")
 
 # Tkinter 导入保护
 try:
