@@ -422,6 +422,10 @@ Page({
     if (!this.data.pair.active || this.data.pair.phase !== 'waiting' || !this._pairDeadline) return;
     const left = Math.max(0, Math.ceil((this._pairDeadline - Date.now()) / 1000));
     if (left !== this.data.pair.countdown) this.setData({ 'pair.countdown': left });
+    // 贴卡倒计时结束但车端仍在处理：继续等终态/握手，避免界面看起来卡住
+    if (left === 0 && this.data.pair.sub !== '倒计时结束，仍在等待车端确认…') {
+      this.setData({ 'pair.sub': '倒计时结束，仍在等待车端确认…' });
+    }
   },
 
   // ── 客户端事件 ────────────────────────────────────────────────────
@@ -500,15 +504,32 @@ Page({
           if (this.data.pair.phase === 'ok') this.setPair({ active: false });
         }, 2500);
         break;
+      case 'verifying':
+        // 车端已回终态成功，等加密握手确认后再切「配钥成功」
+        this._pairDeadline = 0;
+        this.setPair({ phase: 'verifying', title: '正在确认钥匙',
+          sub: ev.reason || '车端已受理，正在确认钥匙是否生效…', countdown: 0 });
+        break;
       case 'failed':
         this._pairDeadline = 0;
         this.setPair({ phase: 'failed', title: '配钥未完成',
-          sub: '被车端拒绝（info=' + ev.info + '），稍后自动重试' });
+          sub: ev.reason || ('被车端拒绝（info=' + ev.info + '），稍后自动重试') });
+        // 对齐 PairingHint：失败提示短时展示后自动收起，恢复仪表
+        clearTimeout(this._pairHideTimer);
+        this._pairHideTimer = setTimeout(() => {
+          if (this.data.pair.phase === 'failed') this.setPair({ active: false });
+        }, 8000);
         break;
       case 'roundRestart':
         this._pairDeadline = 0;
-        this.setPair({ phase: 'sending', title: '钥匙未配对',
-          sub: '重新向车端发送配钥请求…', countdown: 0 });
+        if (ev.waitMs) {
+          this._pairDeadline = Date.now() + ev.waitMs;
+          this.setPair({ phase: 'waiting', title: '重新发起配钥',
+            sub: '请把钥匙卡贴到中控台读卡器', countdown: Math.ceil(ev.waitMs / 1000) });
+        } else {
+          this.setPair({ phase: 'sending', title: '钥匙未配对',
+            sub: '重新向车端发送配钥请求…', countdown: 0 });
+        }
         break;
       default:
         break;

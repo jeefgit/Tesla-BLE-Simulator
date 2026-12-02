@@ -207,12 +207,13 @@
     </view>
   </view>
 
-  <!-- 配钥弹窗：sending / waiting / ok / failed -->
+  <!-- 配钥弹窗：sending / waiting / verifying / ok / failed -->
   <view class="wx-mask" wx:if="{{pair.active}}">
     <view class="wx-modal">
       <view class="wx-modal-icon">
         <text class="icon-text" wx:if="{{pair.phase === 'sending'}}">🔑</text>
         <text class="icon-text" wx:elif="{{pair.phase === 'waiting'}}">📶</text>
+        <text class="icon-text" wx:elif="{{pair.phase === 'verifying'}}">🔑</text>
         <text class="icon-text good" wx:elif="{{pair.phase === 'ok'}}">✓</text>
         <text class="icon-text bad" wx:elif="{{pair.phase === 'failed'}}">!</text>
       </view>
