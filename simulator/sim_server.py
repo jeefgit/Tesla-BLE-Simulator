@@ -359,6 +359,25 @@ class TelemetryState:
                 if k in self.data:
                     self.data[k] = v
 
+    def update_location(self, latitude, longitude, location_name):
+        """更新车辆当前位置与地理名称。
+
+        坐标会同时同步到 native/corrected/geo 三组字段，保证不同车型分支
+        （WGS84 / GCJ 纠偏）读取到的位置一致。
+        """
+        latitude = float(latitude)
+        longitude = float(longitude)
+        with self.lock:
+            self.data['latitude'] = latitude
+            self.data['longitude'] = longitude
+            self.data['native_latitude'] = latitude
+            self.data['native_longitude'] = longitude
+            self.data['corrected_latitude'] = latitude
+            self.data['corrected_longitude'] = longitude
+            self.data['geo_latitude'] = latitude
+            self.data['geo_longitude'] = longitude
+            self.data['location_name'] = str(location_name or '')
+
     def is_script_mode(self):
         with self.lock:
             return self.use_script_mode
@@ -930,8 +949,8 @@ class TeslaSimulatorGUI:
 
         # 配置 root 窗口属性
         self.root.title("Tesla BLE TFT 仪表盘 - 仿真控制器 v2.0 稳定版")
-        self.root.geometry("1120x820")
-        self.root.minsize(1050, 760)
+        self.root.geometry("1120x900")
+        self.root.minsize(1050, 840)
         self.root.config(bg=self.BG_MAIN)
         
         self.root.columnconfigure(0, weight=1)
@@ -1807,6 +1826,7 @@ class TeslaSimulatorGUI:
         main_frame.columnconfigure(1, weight=1)
         main_frame.rowconfigure(0, weight=1)
         main_frame.rowconfigure(1, weight=1)
+        main_frame.rowconfigure(2, weight=0)
         
         # 1. 驾控参数控制卡片 (左上)
         self.card_driving = self.create_card(main_frame, "驾控核心参数 CONTROLS", 0, 0)
@@ -1823,6 +1843,11 @@ class TeslaSimulatorGUI:
         # 4. 日志终端控制卡片 (右下)
         self.card_logs = self.create_card(main_frame, "实时数据传输日志 TERMINAL LOGS", 1, 1)
         self.setup_log_terminal()
+
+        # 5. 位置与地理名称卡片 (底部通栏)
+        self.card_location = self.create_card(main_frame, "位置 & 地理名称 LOCATION", 2, 0)
+        self.card_location.grid_configure(columnspan=2)
+        self.setup_location_controls()
 
     def create_card(self, parent, title, row, col):
         """
@@ -2104,6 +2129,74 @@ class TeslaSimulatorGUI:
             scale.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4))
             self.tpms_sliders[key] = scale
 
+    def setup_location_controls(self):
+        """
+        构建位置与地理名称编辑控件。
+
+        位置对应 LocationState 的 latitude/longitude（字段 101/102），
+        地理名称对应 location_name（字段 113），客户端会直接展示该名称。
+        """
+        container = tk.Frame(self.card_location, bg=self.BG_CARD)
+        container.pack(fill="x", expand=True, padx=15, pady=8)
+
+        self.location_entries = {}
+        data = self.state.get_data()
+
+        def add_field(col, label_text, key, width, value):
+            lbl = tk.Label(
+                container,
+                text=label_text,
+                font=("Segoe UI", 10),
+                fg=self.FG_MUTED,
+                bg=self.BG_CARD,
+            )
+            lbl.grid(row=0, column=col, sticky="e", padx=(0 if col == 0 else 18, 6))
+
+            entry = tk.Entry(
+                container,
+                font=("Consolas", 10),
+                bg=self.BG_INNER,
+                fg=self.FG_TEXT,
+                insertbackground=self.FG_TEXT,
+                bd=1,
+                relief="flat",
+                width=width,
+            )
+            entry.insert(0, value)
+            entry.grid(row=0, column=col + 1, sticky="w")
+            entry.bind("<Return>", lambda e: self.apply_location_change())
+            self.location_entries[key] = entry
+
+        add_field(0, "纬度 LAT:", "latitude", 12, f"{float(data['latitude']):.5f}")
+        add_field(2, "经度 LNG:", "longitude", 12, f"{float(data['longitude']):.5f}")
+        add_field(4, "地理名称:", "location_name", 26, str(data.get('location_name', '')))
+
+        self.btn_apply_location = tk.Button(
+            container,
+            text="应用位置",
+            font=("Segoe UI", 9, "bold"),
+            bg=self.COLOR_BLUE,
+            fg=self.FG_TEXT,
+            activebackground=self.COLOR_BLUE,
+            activeforeground=self.FG_TEXT,
+            bd=0,
+            relief="flat",
+            padx=14,
+            pady=4,
+            command=self.apply_location_change,
+        )
+        self.btn_apply_location.grid(row=0, column=6, padx=(18, 0), sticky="w")
+
+        lbl_hint = tk.Label(
+            container,
+            text="纬度 -90 ~ 90，经度 -180 ~ 180；名称留空时客户端回退显示坐标。修改后通过 GetVehicleData 下发给仪表。",
+            font=("Segoe UI", 8),
+            fg=self.FG_MUTED,
+            bg=self.BG_CARD,
+            anchor="w",
+        )
+        lbl_hint.grid(row=1, column=0, columnspan=7, sticky="w", pady=(6, 0))
+
     def setup_log_terminal(self):
         """
         构建数据包实时传输日志控制台
@@ -2195,6 +2288,9 @@ class TeslaSimulatorGUI:
             s.config(state=state_str)
         for s in self.tpms_sliders.values():
             s.config(state=state_str)
+        for e in self.location_entries.values():
+            e.config(state=state_str)
+        self.btn_apply_location.config(state=state_str)
 
     def on_slider_change(self, name, val):
         """
@@ -2246,6 +2342,42 @@ class TeslaSimulatorGUI:
             
         if not self.state.is_script_mode():
             self.state.update_data(**{key: f_val})
+
+    def apply_location_change(self):
+        """
+        读取纬度/经度/地理名称输入框并写入车辆状态。
+        """
+        if self.state.is_script_mode():
+            self.log_queue.put("[System] 自动剧本模式下位置由剧本控制，请先切换到手动干预模式")
+            return
+
+        try:
+            latitude = float(self.location_entries['latitude'].get().strip())
+            longitude = float(self.location_entries['longitude'].get().strip())
+        except ValueError:
+            messagebox.showerror("位置格式错误", "纬度/经度必须是数字。\n示例：纬度 31.23040，经度 121.47370")
+            return
+
+        if not -90.0 <= latitude <= 90.0:
+            messagebox.showerror("位置格式错误", "纬度必须在 -90 ~ 90 之间。")
+            return
+        if not -180.0 <= longitude <= 180.0:
+            messagebox.showerror("位置格式错误", "经度必须在 -180 ~ 180 之间。")
+            return
+
+        location_name = self.location_entries['location_name'].get().strip()
+        self.state.update_location(latitude, longitude, location_name)
+
+        # 统一显示 5 位小数，并回写输入框（用户可能只填了 31.23）
+        self.location_entries['latitude'].delete(0, tk.END)
+        self.location_entries['latitude'].insert(0, f"{latitude:.5f}")
+        self.location_entries['longitude'].delete(0, tk.END)
+        self.location_entries['longitude'].insert(0, f"{longitude:.5f}")
+
+        self.log_queue.put(
+            f"[Manual] 位置已更新: {location_name or '(未命名)'} "
+            f"({latitude:.5f}, {longitude:.5f})"
+        )
 
     def set_gear_state(self, target_gear):
         """
@@ -2487,6 +2619,19 @@ class TeslaSimulatorGUI:
             
             for key in self.door_buttons.keys():
                 self.refresh_door_ui(key, data[key])
+
+            # 位置/地理名称：剧本模式或初始化时跟随车辆状态刷新。
+            # 正在编辑的输入框不覆盖，避免用户输入被 20Hz 刷新打断。
+            for key, entry in self.location_entries.items():
+                if self.root.focus_get() is entry:
+                    continue
+                if key == 'location_name':
+                    text = str(data.get(key, ''))
+                else:
+                    text = f"{float(data[key]):.5f}"
+                if entry.get() != text:
+                    entry.delete(0, tk.END)
+                    entry.insert(0, text)
                 
         finally:
             self.is_syncing_ui = False
