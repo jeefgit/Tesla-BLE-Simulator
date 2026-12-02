@@ -52,6 +52,7 @@
 .temps {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
 }
 
 .temp-item {
@@ -82,7 +83,7 @@
 .temp-sep {
   width: 1rpx;
   height: 16rpx;
-  margin: 0 22rpx;
+  margin: 0 8rpx;
   background: rgba(195, 211, 235, 0.16);
 }
 
@@ -90,6 +91,7 @@
 .lock-status {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
 }
 
 .lock-state {
@@ -107,6 +109,8 @@
 .mode-status {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
+  white-space: nowrap;
   color: #6E7683;
   font-size: 14rpx;
   letter-spacing: 1rpx;
@@ -132,12 +136,15 @@
 .topbar-right {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
 }
 
 .conn-btn {
   display: flex;
   align-items: center;
-  margin-right: 18rpx;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-right: 8rpx;
   padding: 8rpx 14rpx;
   border: 1rpx solid rgba(195, 211, 235, 0.16);
   border-radius: 8rpx;
@@ -179,6 +186,7 @@
   font-weight: 400;
   line-height: 1;
   letter-spacing: 2rpx;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1287,15 +1295,15 @@
   align-items: center;
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 260rpx;
-  padding: 5rpx 10rpx;
+  max-width: 240rpx;
+  padding: 3rpx 6rpx;
   border: 1rpx solid rgba(195, 211, 235, 0.14);
   border-radius: 8rpx;
 }
 
 .vin-label {
   flex: 0 0 auto;
-  margin-right: 6rpx;
+  margin-right: 4rpx;
   color: #7C8593;
   font-size: 11rpx;
   letter-spacing: 1rpx;
