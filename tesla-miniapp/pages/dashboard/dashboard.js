@@ -12,6 +12,7 @@ const MAX_LOG = 40;
 const DOUBLE_TAP_MS = 300;
 const SPEED_TWEEN_MS = 180;
 const STORAGE_VIN = 'vin';
+const STORAGE_VIN_LIST = 'vinList';
 const STORAGE_LAST_VEHICLE = 'lastVehicle';
 
 function loadPrivKeyHex() {
@@ -66,6 +67,38 @@ function isValidVin(v) {
   return /^[A-HJ-NPR-Z0-9]{11,17}$/.test(v);
 }
 
+// VIN 列表：维护用户保存过的车辆 VIN，连接前先选择要连哪台车。
+// 存成字符串数组，去重并过滤非法值，避免脏数据带进界面。
+function readVinList() {
+  try {
+    const raw = wx.getStorageSync(STORAGE_VIN_LIST);
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    arr.forEach((v) => {
+      const vin = normalizeVin(v);
+      if (isValidVin(vin) && out.indexOf(vin) < 0) out.push(vin);
+    });
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeVinList(list) {
+  const out = [];
+  (list || []).forEach((v) => {
+    const vin = normalizeVin(v);
+    if (isValidVin(vin) && out.indexOf(vin) < 0) out.push(vin);
+  });
+  try {
+    wx.setStorageSync(STORAGE_VIN_LIST, JSON.stringify(out));
+  } catch (e) {
+    // 存储失败不阻塞连接流程
+  }
+  return out;
+}
+
 // 按当前 VIN 重新标记「推荐」设备（用户改 VIN 后无需重新扫描）
 function withScanSuggestions(devices, targets) {
   const list = (targets || []).map((n) => String(n || '').trim().toUpperCase());
@@ -100,6 +133,8 @@ Page({
     pair: { active: false, phase: '', title: '', sub: '', countdown: 0, sends: 0, maxSends: 0 },
     // 设备选择浮层：扫描到的 BLE 设备列表，由用户手动选择要连接的车
     scan: { active: false, devices: [], hint: '' },
+    // VIN 维护浮层：保存过的 VIN 列表，连接前先选择要连哪台车
+    vinManage: { active: false, list: [], input: '', hint: '' },
     // 当前位置：state = ok|coord|idle，主文案=地址/坐标/等待中，副文案=坐标或说明
     location: { state: 'idle', text: '--', sub: '等待车机位置…' },
   },
@@ -109,11 +144,16 @@ Page({
     this._paused = false;
     // 读上次连过的车 → 有 deviceId 则启动后自动重连，没有则让用户手动选择
     this._lastVehicle = readLastVehicle();
-    // config.CFG.VIN 显式配置优先，换车时改 config 后刷新扫描列表即可生效
-    const vin = normalizeVin(config.CFG.VIN
-      || wx.getStorageSync(STORAGE_VIN)
+    // 连接前先选 VIN：页面内选择/维护的 VIN（storage）优先，
+    // config 只作为首次运行的默认值，最后才回退到上次连接记录。
+    const vin = normalizeVin(wx.getStorageSync(STORAGE_VIN)
+      || config.CFG.VIN
       || (this._lastVehicle && this._lastVehicle.vin));
-    this.setData({ vin });
+    this._vinList = readVinList();
+    if (vin && this._vinList.indexOf(vin) < 0) {
+      this._vinList = writeVinList([vin].concat(this._vinList));
+    }
+    this.setData({ vin, 'vinManage.list': this.buildVinItems(vin) });
     this.updateClock();
     this._clockTimer = setInterval(() => this.updateClock(), 1000);
 
@@ -263,6 +303,7 @@ Page({
     const patch = {};
     if (this.data.scan.active) patch['scan.active'] = false;
     if (this.data.pair.active) patch['pair.active'] = false;
+    if (this.data.vinManage.active) patch['vinManage.active'] = false;
     if (Object.keys(patch).length) this.setData(patch);
     if (this._link) this._link.stopScanNow();
     if (this._client) this._client.stop();
@@ -630,18 +671,140 @@ Page({
   },
 
   // ── 连接控制 ──────────────────────────────────────────────────────
-  // 顶栏「连接/断开」按钮：车锁状态只读，不再承担连接操作
+  // 顶栏「连接/断开」按钮：已连接则断开；否则先选 VIN，再扫描连接
   tapConnection() {
     const model = this.data.model;
-    if (model && model.ready) this.tapDisconnect();
-    else this.tapConnect();
+    if (model && model.ready) {
+      this.tapDisconnect();
+      return;
+    }
+    // 连接前先选择 VIN：确定要连哪台车，再扫描对应广播名
+    if (this._autoConnecting) {
+      this._autoConnecting = false;
+      this._link.disconnect().catch(() => {});
+    }
+    this.openVinManage();
   },
 
-  // 当前应使用的 VIN：config 显式配置优先（换车时改这里），
-  // 其次 storage / 上次连过的车。每次打开或刷新扫描列表都会重新读取。
+  // ── VIN 维护 ──────────────────────────────────────────────────────
+  buildVinItems(current) {
+    const cur = normalizeVin(current);
+    return (this._vinList || []).map((vin) => ({
+      vin: vin,
+      active: vin === cur,
+      meta: vin === cur ? '当前使用' : '轻触选择并扫描连接',
+    }));
+  },
+
+  // 切换当前 VIN：同步客户端、storage 与列表；换车时清掉旧车的自动重连记录
+  applyVin(vin) {
+    const next = normalizeVin(vin);
+    const prev = normalizeVin(this.data.vin);
+    this.setData({ vin: next });
+    if (this._client) this._client.setVin(next);
+    try {
+      if (next) wx.setStorageSync(STORAGE_VIN, next);
+      else wx.removeStorageSync(STORAGE_VIN);
+    } catch (e) {
+      // 存储失败不阻塞连接
+    }
+    if (prev && prev !== next && this._lastVehicle) {
+      this._lastVehicle = null;
+      try { wx.removeStorageSync(STORAGE_LAST_VEHICLE); } catch (e) { /* 忽略 */ }
+    }
+    if (next) this._vinList = writeVinList((this._vinList || []).concat(next));
+  },
+
+  openVinManage() {
+    const current = normalizeVin(this.data.vin || this.resolveVin());
+    this.setData({
+      vinManage: {
+        active: true,
+        list: this.buildVinItems(current),
+        input: '',
+        hint: (this._vinList && this._vinList.length)
+          ? '轻触 VIN 即可扫描并连接该车辆'
+          : '还没有保存的 VIN，请在下方输入后添加',
+      },
+    });
+  },
+
+  closeVinManage() {
+    this.setData({ 'vinManage.active': false });
+  },
+
+  onVinInput(e) {
+    this.setData({ 'vinManage.input': e.detail.value || '' });
+  },
+
+  tapAddVin() {
+    const vin = normalizeVin(this.data.vinManage.input);
+    if (!isValidVin(vin)) {
+      this.setData({ 'vinManage.hint': 'VIN 格式不正确（11–17 位，不含 I/O/Q）' });
+      return;
+    }
+    const busy = this._link && this._link.state !== 'idle';
+    if (busy) {
+      // 已连接/连接中只保存，不切换当前 VIN，避免和旧车链路混用
+      this._vinList = writeVinList((this._vinList || []).concat(vin));
+      this.setData({
+        'vinManage.input': '',
+        'vinManage.list': this.buildVinItems(this.data.vin),
+        'vinManage.hint': '已保存 VIN，轻触该行即可断开当前车辆并连接',
+      });
+    } else {
+      this.applyVin(vin);
+      this.setData({
+        'vinManage.input': '',
+        'vinManage.list': this.buildVinItems(vin),
+        'vinManage.hint': '已保存 VIN，轻触该行即可扫描连接',
+      });
+    }
+    this.pushLog('已保存 VIN：' + vin);
+  },
+
+  tapDeleteVin(e) {
+    const vin = normalizeVin(e.currentTarget.dataset.vin);
+    if (!vin) return;
+    this._vinList = writeVinList((this._vinList || []).filter((v) => v !== vin));
+    let current = normalizeVin(this.data.vin);
+    if (current === vin) {
+      current = this._vinList[0] || '';
+      this.applyVin(current);
+    }
+    this.setData({
+      'vinManage.list': this.buildVinItems(current),
+      'vinManage.hint': this._vinList.length
+        ? '已删除 ' + vin
+        : '列表已空，请输入 VIN 后添加',
+    });
+  },
+
+  // 选中 VIN 后关闭浮层并扫描；若正在连接/已连接，先断开再扫描
+  tapSelectVin(e) {
+    const vin = normalizeVin(e.currentTarget.dataset.vin);
+    if (!isValidVin(vin)) return;
+    // 终止可能仍在进行的扫描/自动重连，避免旧回调把扫描浮层又弹出来
+    this._scanSeq = (this._scanSeq || 0) + 1;
+    this._scanning = false;
+    this._autoConnecting = false;
+    if (this._link) this._link.stopScanNow();
+    this.applyVin(vin);
+    this.setData({ 'vinManage.active': false });
+    const scan = () => this.startScan();
+    if (this._link && this._link.state !== 'idle') {
+      this._link.disconnect().then(scan, scan);
+    } else {
+      scan();
+    }
+  },
+
+  // 当前应使用的 VIN：页面内选择/维护的 VIN 优先（storage），config 仅作默认值，
+  // 其次上次连过的车。每次打开或刷新扫描列表都会重新读取。
   resolveVin() {
-    return normalizeVin(config.CFG.VIN
-      || wx.getStorageSync(STORAGE_VIN)
+    return normalizeVin(wx.getStorageSync(STORAGE_VIN)
+      || this.data.vin
+      || config.CFG.VIN
       || (this._lastVehicle && this._lastVehicle.vin));
   },
 
@@ -655,16 +818,6 @@ Page({
     return vin;
   },
 
-  tapConnect() {
-    // 手动连接优先：先终止启动时的自动重连，避免两条流程并发
-    if (this._autoConnecting) {
-      this._autoConnecting = false;
-      this._link.disconnect().then(() => this.startScan(), () => this.startScan());
-      return;
-    }
-    this.startScan();
-  },
-
   // 记住上次成功连接的车辆，下次启动直接连接，不再扫描选择
   saveLastVehicle(vin, deviceId, name) {
     const rec = { vin: vin, deviceId: deviceId, name: name || '', at: Date.now() };
@@ -672,6 +825,10 @@ Page({
       wx.setStorageSync(STORAGE_VIN, vin);
       wx.setStorageSync(STORAGE_LAST_VEHICLE, JSON.stringify(rec));
       this._lastVehicle = rec;
+      this._vinList = writeVinList([vin].concat(this._vinList || []));
+      if (this.data.vinManage.active) {
+        this.setData({ 'vinManage.list': this.buildVinItems(vin) });
+      }
     } catch (e) {
       this.pushLog('保存上次车机失败: ' + e.message, true);
     }
@@ -682,6 +839,8 @@ Page({
     const saved = this._lastVehicle;
     const vin = this.normalizedVin();
     if (!saved || !saved.deviceId || !vin) return;
+    // VIN 已切换：旧车的 deviceId 不再适用，交给用户重新选择并扫描
+    if (saved.vin && saved.vin !== vin) return;
     if (this._link.state !== 'idle') return;
     if (this._scanning || this.data.scan.active) return; // 用户已经手动开始扫描时不抢占
     this.pushLog('自动连接上次车机：' + (saved.name || saved.deviceId));
@@ -715,7 +874,7 @@ Page({
         active: true, devices: [],
         hint: isValidVin(vin)
           ? '正在扫描附近的 BLE 设备…'
-          : '未配置车辆 VIN，请在 config/index.js 中填写后刷新',
+          : '未配置车辆 VIN，请点击顶部 VIN 添加后再连接',
       },
     });
     this._link.scanDevices(vin, 10000, (list) => {
@@ -730,7 +889,7 @@ Page({
       const devices = withScanSuggestions(list.map(formatScanDevice), targets);
       let hint;
       if (!isValidVin(vin)) {
-        hint = '未配置车辆 VIN，请在 config/index.js 中填写后刷新';
+        hint = '未配置车辆 VIN，请点击顶部 VIN 添加后再连接';
       } else if (!devices.length) {
         hint = '没有扫描到特斯拉 BLE 设备。请确认手机蓝牙已开启、定位权限已允许，车辆在附近并已唤醒。';
       } else if (devices.some((d) => d.suggested)) {

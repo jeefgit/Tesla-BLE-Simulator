@@ -23,6 +23,13 @@
         </view>
         <text class="lock-state {{model && model.locked === true ? 'locked' : (model && model.locked === false ? 'unlocked' : '')}}">{{model && model.locked === true ? '已锁定' : (model && model.locked === false ? '未锁定' : '未知')}}</text>
       </view>
+
+      <!-- VIN 入口：轻触维护/切换要连接的车辆 VIN -->
+      <view class="temp-sep"></view>
+      <view class="vin-chip" bindtap="openVinManage">
+        <text class="vin-label">VIN</text>
+        <text class="vin-value">{{vin || '未设置'}}</text>
+      </view>
     </view>
 
     <view class="mode-status {{model && model.ready ? 'live' : ''}}">
@@ -203,6 +210,60 @@
       <view class="scan-foot">
         <text class="scan-foot-hint" wx:if="{{scan.devices.length > 0}}">{{scan.hint}}</text>
         <text class="scan-rescan" bindtap="tapRescan">重新扫描</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- VIN 维护弹窗：添加/删除/选择 VIN，选中后扫描对应车辆 -->
+  <view class="wx-mask" wx:if="{{vinManage.active}}">
+    <view class="scan-modal vin-modal">
+      <view class="scan-head">
+        <view class="scan-head-main">
+          <text class="scan-title">车辆 VIN</text>
+          <text class="vin-sub">选择要连接的车辆，轻触即开始扫描</text>
+        </view>
+        <text class="scan-close" bindtap="closeVinManage">关闭</text>
+      </view>
+
+      <view class="vin-add">
+        <input
+          class="vin-input"
+          value="{{vinManage.input}}"
+          bindinput="onVinInput"
+          bindconfirm="tapAddVin"
+          maxlength="17"
+          placeholder="输入 VIN（11–17 位）"
+          placeholder-class="vin-ph"
+          confirm-type="done"
+        />
+        <text class="vin-add-btn" bindtap="tapAddVin">添加</text>
+      </view>
+
+      <scroll-view class="scan-list vin-list" scroll-y>
+        <view
+          class="scan-item {{item.active ? 'suggested' : ''}}"
+          wx:for="{{vinManage.list}}"
+          wx:key="vin"
+          data-vin="{{item.vin}}"
+          bindtap="tapSelectVin"
+        >
+          <view class="scan-item-main">
+            <view class="scan-item-title">
+              <text class="scan-name vin-name">{{item.vin}}</text>
+              <text class="scan-badge" wx:if="{{item.active}}">当前</text>
+            </view>
+            <text class="scan-meta">{{item.meta}}</text>
+          </view>
+          <text class="vin-del" wx:if="{{!item.active}}" catchtap="tapDeleteVin" data-vin="{{item.vin}}">删除</text>
+        </view>
+
+        <view class="scan-empty" wx:if="{{vinManage.list.length === 0}}">
+          <text class="scan-empty-text">{{vinManage.hint}}</text>
+        </view>
+      </scroll-view>
+
+      <view class="scan-foot">
+        <text class="scan-foot-hint">{{vinManage.hint}}</text>
       </view>
     </view>
   </view>
