@@ -77,7 +77,7 @@ Page({
     // 配钥浮层：phase = sending|waiting|ok|failed
     pair: { active: false, phase: '', title: '', sub: '', countdown: 0, sends: 0, maxSends: 0 },
     // 设备选择浮层：扫描到的 BLE 设备列表，由用户手动选择要连接的车
-    scan: { active: false, devices: [], hint: '', targetsText: '' },
+    scan: { active: false, devices: [], hint: '' },
     // 当前位置：state = ok|coord|idle，主文案=地址/坐标/等待中，副文案=坐标或说明
     location: { state: 'idle', text: '--', sub: '等待车机位置…' },
   },
@@ -640,9 +640,8 @@ Page({
     const seq = (this._scanSeq || 0) + 1;
     this._scanSeq = seq;
     this._scanning = true;
-    const targets = this._link.targetNamesFor(vin);
     this.setData({
-      scan: { active: true, devices: [], hint: '正在扫描附近的 BLE 设备…', targetsText: targets.join(' / ') },
+      scan: { active: true, devices: [], hint: '正在扫描附近的 BLE 设备…' },
     });
     this._link.scanDevices(vin, 10000, (list) => {
       if (this._scanSeq !== seq) return;
@@ -658,11 +657,11 @@ Page({
       if (!devices.length) {
         hint = '没有扫描到带名称的 BLE 设备。请确认手机蓝牙已开启、定位权限已允许，车辆在附近并已唤醒。';
       } else if (devices.some((d) => d.suggested)) {
-        hint = '已找到与 VIN 匹配的设备（标记“VIN 匹配”），轻触即可连接。';
+        hint = '已找到匹配的设备，轻触即可连接。';
       } else {
-        hint = '未发现与 VIN 推导名称一致的设备。若列表中有你的车，直接轻触它连接即可。';
+        hint = '未发现名称匹配的设备。若列表中有你的车，直接轻触它连接即可。';
       }
-      this.setData({ scan: { active: true, devices, hint, targetsText: targets.join(' / ') } });
+      this.setData({ scan: { active: true, devices, hint } });
     }).catch((e) => {
       if (this._scanSeq !== seq) return;
       this._scanning = false;

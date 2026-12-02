@@ -1164,14 +1164,6 @@
   font-weight: 600;
 }
 
-.scan-vin {
-  margin-top: 3rpx;
-  color: #5F6773;
-  font-size: 11rpx;
-  letter-spacing: 0.5rpx;
-  word-break: break-all;
-}
-
 .scan-close {
   flex: 0 0 auto;
   margin-left: 16rpx;

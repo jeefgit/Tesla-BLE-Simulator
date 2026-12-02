@@ -173,8 +173,6 @@
       <view class="scan-head">
         <view class="scan-head-main">
           <text class="scan-title">选择要连接的车辆</text>
-          <text class="scan-vin">VIN {{vin}}</text>
-          <text class="scan-vin">目标名 {{scan.targetsText}}</text>
         </view>
         <text class="scan-close" bindtap="tapCancelScan">取消</text>
       </view>
@@ -190,7 +188,7 @@
           <view class="scan-item-main">
             <view class="scan-item-title">
               <text class="scan-name">{{item.title}}</text>
-              <text class="scan-badge" wx:if="{{item.suggested}}">VIN 匹配</text>
+              <text class="scan-badge" wx:if="{{item.suggested}}">推荐</text>
             </view>
             <text class="scan-meta">{{item.meta}}</text>
           </view>
