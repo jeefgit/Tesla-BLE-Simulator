@@ -953,6 +953,19 @@ Page({
     this.setData({ showDebug: !this.data.showDebug });
   },
 
+  // 复制当前日志面板内容，便于反馈问题
+  copyLogs() {
+    const text = (this._logs || []).join('\n');
+    if (!text) {
+      wx.showToast({ title: '暂无日志', icon: 'none' });
+      return;
+    }
+    wx.setClipboardData({
+      data: text,
+      success: () => wx.showToast({ title: '已复制', icon: 'none' }),
+    });
+  },
+
   // 发布版隐藏日志入口：双击小汽车切换日志面板
   tapCar() {
     const now = Date.now();

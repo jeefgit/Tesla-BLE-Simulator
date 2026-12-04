@@ -1026,6 +1026,15 @@
   font-size: 11rpx;
 }
 
+.logs-actions {
+  display: flex;
+  align-items: center;
+}
+
+.logs-actions .logs-close {
+  margin-left: 16rpx;
+}
+
 .logs-close {
   color: #5F6773;
   font-size: 11rpx;

@@ -21,11 +21,6 @@ const { fromHex, toHex, bytesEqual } = require('../utils/bytes');
 const MILES_TO_KM = 1.609344;
 const TICK_MS = 50;
 
-// 数字格式化：无效值统一显示 '-'（日志用）
-function fmtNum(v, digits) {
-  return (v === undefined || v === null || !isFinite(v)) ? '-' : Number(v).toFixed(digits);
-}
-
 // UniversalMessage.MessageFault_E（universal_message.proto）
 const FAULT_NONE = 0;
 const FAULT_UNKNOWN_KEY_ID = 3;      // 本机公钥不在车端白名单（未配对）
@@ -114,12 +109,15 @@ class TeslaClient {
     // charge 与 tire 一起请求时车端响应会超过单帧上限并回 fault=25，必须分开；
     // climate+location 体积较小，可以共用一条请求。
     this._auxGroups = [['charge'], ['tire'], ['climate', 'location']];
+    // 首次连接时逐项抓取（不组合），便于在日志里核对每个种类的帧长
+    this._firstKinds = ['drive', 'closures', 'charge', 'tire', 'climate', 'location'];
     this._auxQueue = []; // [{ kinds:[...], label, notBefore }]
     this._nextAuxAt = 0;
     this._auxFirstBatch = true;
     this._auxFrameBytes = 0; // 本批辅助请求帧字节累计（调试：评估合并请求的体积）
     this._rxFrameLen = 0; // 最近一帧接收帧长（含 2B 前缀），调试用
     this._lastRxLogAt = 0; // drive 响应体积日志节流
+    this._lastTxLogAt = 0; // drive 请求体积日志节流
 
     this._notPaired = false;
     this._pairSends = 0;
@@ -348,21 +346,25 @@ class TeslaClient {
   }
 
   // ── 辅助批次调度 ──────────────────────────────────────────────────
-  // 批次启动：首轮全部立即入队；之后按 AUX_STAGGER_MS 把各组摊到 30s 内
+  // 批次启动：首次连接按单个种类逐项立即入队（便于核对每类数据的帧长）；
+  // 之后按 AUX_STAGGER_MS 把各组合组摊到 30s 内
   _startAuxBatch(now) {
     const stagger = CFG.AUX_STAGGER_MS
       || Math.round(CFG.AUX_POLL_INTERVAL_MS / this._auxGroups.length);
     const immediate = this._auxFirstBatch;
     this._auxFirstBatch = false;
     this._auxFrameBytes = 0;
-    this._auxQueue = this._auxGroups.map((kinds, i) => ({
+    const groups = immediate
+      ? this._firstKinds.map(function (k) { return [k]; })
+      : this._auxGroups;
+    this._auxQueue = groups.map((kinds, i) => ({
       kinds: kinds,
       label: kinds.join('+'),
       notBefore: immediate ? 0 : now + i * stagger,
     }));
     this._nextAuxAt = now + CFG.AUX_POLL_INTERVAL_MS;
-    this._log('辅助批次: ' + this._auxGroups.map(function (g) { return g.join('+'); }).join(' / ')
-      + (immediate ? '（首轮立即）' : '（每 ' + stagger + 'ms 一组）'));
+    this._log('辅助批次: ' + groups.map(function (g) { return g.join('+'); }).join(' / ')
+      + (immediate ? '（首轮逐项立即）' : '（每 ' + stagger + 'ms 一组）'));
   }
 
   // 取出一个已到发送时间的辅助任务；失败重排的任务按 notBefore 延后
@@ -634,9 +636,8 @@ class TeslaClient {
     // 辅助批次的 30s 周期在入队时已排好，这里不再改动
     if (isDrive) {
       this._nextDriveAt = nowMs() + CFG.DRIVE_POLL_INTERVAL_MS;
-    } else {
-      this._logAuxFrameSize(label, plain, sealed.ciphertext.length, framed.length);
     }
+    this._logRequestFrameSize(label, plain.length, sealed.ciphertext.length, framed.length, !isDrive);
     this._send(framed).then(() => {
       // 分片写入可能耗时，写完后重新起算响应等待，避免把发送时间算进超时
       if (this._pollPending === pending) pending.sentAt = nowMs();
@@ -650,22 +651,28 @@ class TeslaClient {
     });
   }
 
-  // 调试：打印单条辅助请求的字节码与体积，便于核对 location/climate 等子消息。
+  // 调试：打印每条请求的字节明细（不输出明文内容）。
   // 帧长 = 2B 长度前缀 + RoutableMessage（含签名、公钥、uuid），
   // 分片大小 = 链路 MTU-3（BleLink.chunkSize），帧长 ≤ 分片大小即一次写入完成。
-  // 「本批累计」是各帧之和，作为合并后体积的上界（合并只省外层信封，不省这些内容）。
-  _logAuxFrameSize(kind, plain, cipherLen, frameLen) {
-    this._auxFrameBytes += frameLen;
+  // drive 是 300ms 一条，按 10s 节流；辅助批次额外累计本批体积。
+  _logRequestFrameSize(kind, plainLen, cipherLen, frameLen, isAux) {
+    if (isAux) {
+      this._auxFrameBytes += frameLen;
+    } else {
+      const t = nowMs();
+      if (t - this._lastTxLogAt < 10000) return;
+      this._lastTxLogAt = t;
+    }
     const chunk = (this._link && this._link.chunkSize) || 0;
-    let msg = '辅助轮询(请求) ' + kind + ': 明文 ' + plain.length + 'B [' + toHex(plain)
-      + '] → 密文 ' + cipherLen + 'B → 帧 ' + frameLen + 'B';
+    let msg = '请求 ' + kind + ': 明文 ' + plainLen + 'B → 密文 ' + cipherLen
+      + 'B → 帧 ' + frameLen + 'B';
     if (chunk > 0) {
       msg += frameLen <= chunk
         ? '（分片 ' + chunk + 'B，1 包，余量 ' + (chunk - frameLen) + 'B）'
         : '（分片 ' + chunk + 'B，' + Math.ceil(frameLen / chunk) + ' 包，超出 '
           + (frameLen - chunk) + 'B）';
     }
-    msg += '；本批累计 ' + this._auxFrameBytes + 'B';
+    if (isAux) msg += '；本批累计 ' + this._auxFrameBytes + 'B';
     this._log(msg);
   }
 
@@ -816,16 +823,16 @@ class TeslaClient {
     this._applyVehicleData(plain);
   }
 
-  // 调试：打印收到的响应字节数与解析结果，用于判断合并多条请求后响应是否超 MTU
-  // （车端会回 fault=25），以及确认车端是否真的下发了 location_name 等字段。
+  // 调试：打印收到的响应字节数，用于判断合并多条请求后响应是否超 MTU
+  // （车端会回 fault=25）。
   // 帧长 = RoutableMessage + 2B 长度前缀；密文 = body 里的 payload 字段；
   // 明文 = 解密后的 CarServer.Response —— 合并多域时叠加的是这一层。
-  // drive 是 300ms 一条，按 3s 节流；辅助批次 30s 一条，额外打印明文和解析速览。
+  // drive 是 300ms 一条，按 10s 节流；辅助批次 30s 一条，不输出明文内容。
   _logRxFrameSize(label, cipherLen, plain) {
     const isDrive = label.indexOf('drive') >= 0;
     if (isDrive) {
       const t = nowMs();
-      if (t - this._lastRxLogAt < 3000) return;
+      if (t - this._lastRxLogAt < 10000) return;
       this._lastRxLogAt = t;
     }
     const plainLen = plain ? plain.length : 0;
@@ -840,39 +847,6 @@ class TeslaClient {
           + (frameLen - chunk) + 'B）';
     }
     this._log(msg);
-    if (!isDrive && plainLen > 0) {
-      this._log('  明文 ' + toHex(plain) + this._auxPlainSummary(plain));
-    }
-  }
-
-  // 辅助轮询响应速览：location / climate / charge / tpms 的解析结果，
-  // 方便在日志里直接确认坐标、地址名称、温度等是否到位。
-  _auxPlainSummary(plain) {
-    const dec = parseCarServerResponse(plain);
-    const vd = dec && dec.vehicleData;
-    if (!vd) return '';
-    const parts = [];
-    if (vd.location) {
-      const l = vd.location;
-      parts.push('location{lat=' + fmtNum(l.latitude, 5) + ', lng=' + fmtNum(l.longitude, 5)
-        + ', name=' + (l.locationName ? "'" + l.locationName + "'" : '-') + '}');
-    }
-    if (vd.climate) {
-      parts.push('climate{inside=' + fmtNum(vd.climate.insideTemp, 1)
-        + ', outside=' + fmtNum(vd.climate.outsideTemp, 1) + '}');
-    }
-    if (vd.charge) {
-      const c = vd.charge;
-      const charging = c.charging === undefined ? '-' : (c.charging ? 'on' : 'off');
-      parts.push('charge{soc=' + fmtNum(c.soc, 0) + ', range=' + fmtNum(c.rangeMiles, 1)
-        + 'mi, charging=' + charging + ', power=' + fmtNum(c.chargePowerKw, 1) + 'kW}');
-    }
-    if (vd.tirePressure && vd.tirePressure.tpms) {
-      parts.push('tpms=[' + vd.tirePressure.tpms.map(function (v) {
-        return fmtNum(v, 2);
-      }).join(',') + ']');
-    }
-    return parts.length ? '；解析 ' + parts.join(' ') : '';
   }
 
   // ── 明文 CarServer.Response → 车辆状态 ───────────────────────────

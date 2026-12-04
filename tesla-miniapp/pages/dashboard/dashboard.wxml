@@ -169,7 +169,10 @@
   <scroll-view class="logs" wx:if="{{showDebug}}" scroll-y>
     <view class="logs-head">
       <text class="stats-text">{{statsText}}</text>
-      <text class="logs-close" bindtap="toggleDebug">收起</text>
+      <view class="logs-actions">
+        <text class="logs-close" bindtap="copyLogs">复制</text>
+        <text class="logs-close" bindtap="toggleDebug">收起</text>
+      </view>
     </view>
     <view class="log-line" wx:for="{{logs}}" wx:key="index">{{item}}</view>
   </scroll-view>
