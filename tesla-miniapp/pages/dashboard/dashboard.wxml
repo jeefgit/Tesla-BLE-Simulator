@@ -23,13 +23,6 @@
         </view>
         <text class="lock-state {{model && model.locked === true ? 'locked' : (model && model.locked === false ? 'unlocked' : '')}}">{{model && model.locked === true ? '已锁定' : (model && model.locked === false ? '未锁定' : '未知')}}</text>
       </view>
-
-      <!-- VIN 入口：轻触维护/切换要连接的车辆 VIN -->
-      <view class="temp-sep"></view>
-      <view class="vin-chip" bindtap="openVinManage">
-        <text class="vin-label">VIN</text>
-        <text class="vin-value">{{vin || '未设置'}}</text>
-      </view>
     </view>
 
     <view class="mode-status {{model && model.ready ? 'live' : ''}}">

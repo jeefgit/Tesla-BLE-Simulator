@@ -214,6 +214,34 @@ if BlessServer is not None:
     except Exception as e:
         print(f"[BLE] 警告: 无法应用 BlessServerWinRT 调用顺序补丁 ({e})")
 
+# ─── Windows 蓝牙设备名（GAP Device Name）设置 ────────────────────
+# 该名字是连接建立后手机通过 GAP/GATT (0x1800/0x2A00) 读到的设备名，
+# 与广播包里的 Local Name（注册表 "Local Name"）相互独立。
+WINDOWS_BT_DEVICE_NAME = "我的小汽车"
+
+
+async def set_windows_bt_device_name(name: str = WINDOWS_BT_DEVICE_NAME) -> bool:
+    """通过 WinRT BluetoothRadio.Name 设置 Windows 蓝牙设备名。"""
+    try:
+        if sys.version_info >= (3, 12):
+            from winrt.windows.devices.bluetooth import BluetoothRadio
+        else:
+            from bleak_winrt.windows.devices.bluetooth import BluetoothRadio
+        radio = await BluetoothRadio.get_default_async()
+        if radio is None:
+            print("[BLE] 未找到默认蓝牙无线电，无法设置设备名")
+            return False
+        old_name = radio.name
+        if old_name == name:
+            return True
+        radio.name = name
+        print(f"[BLE] Windows 蓝牙设备名已设置: {old_name!r} -> {name!r}")
+        return True
+    except Exception as exc:
+        print(f"[BLE] 设置 Windows 蓝牙设备名失败: {exc}")
+        return False
+
+
 # Tkinter 导入保护
 try:
     import tkinter as tk
@@ -2878,6 +2906,8 @@ async def async_main(args, state: TelemetryState, stop_event: threading.Event, l
             )
         import socket
         pc_name = socket.gethostname()
+        if await set_windows_bt_device_name():
+            log_queue.put(f"[+] Windows 蓝牙设备名已设置为: {WINDOWS_BT_DEVICE_NAME}")
         if pc_name.lower() == name.lower():
             log_queue.put(f"[+] 电脑名已匹配: {pc_name}，直接以普通模式启动 BLE 广播。")
             server_obj = BlessServer(name=name, name_overwrite=False)

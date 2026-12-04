@@ -225,4 +225,4 @@ function build(vs) {
   return model;
 }
 
-module.exports = { build, DOOR_NAMES, STALE_TEXT };
+module.exports = { build, buildSpeedArcStyle, DOOR_NAMES, STALE_TEXT };

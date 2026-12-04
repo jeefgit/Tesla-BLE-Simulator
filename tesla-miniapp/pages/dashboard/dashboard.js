@@ -10,7 +10,8 @@ const uiModel = require('../../core/uiModel');
 const REDRAW_MS = 250;
 const MAX_LOG = 40;
 const DOUBLE_TAP_MS = 300;
-const SPEED_TWEEN_MS = 180;
+const SPEED_TWEEN_STEP_MS = 50; // 速度插值刷新间隔
+const SPEED_TWEEN_TAU_MS = 110; // 指数逼近时间常数：越小追得越快
 const STORAGE_VIN = 'vin';
 const STORAGE_VIN_LIST = 'vinList';
 const STORAGE_LAST_VEHICLE = 'lastVehicle';
@@ -43,11 +44,11 @@ function readLastVehicle() {
   }
 }
 
-// BLE 设备 → 列表项。WeChat 的 name 可能是缓存/车机自定义名，localName 才是广播名，
-// 两个都展示，方便确认真车到底广播了什么。
+// BLE 设备 → 列表项。优先展示 WeChat 的 name（车机自定义名更友好），
+// 没有 name 时退回广播名 localName；两者不同时把另一个放进 meta 方便核对。
 function formatScanDevice(d) {
-  const primary = d.localName || d.name || '';
-  const secondary = d.name && d.localName && d.name !== d.localName ? d.name : '';
+  const primary = d.name || d.localName || '';
+  const secondary = d.name && d.localName && d.name !== d.localName ? d.localName : '';
   return {
     deviceId: d.deviceId,
     title: primary || '(未命名设备)',
@@ -154,6 +155,8 @@ Page({
       this._vinList = writeVinList([vin].concat(this._vinList));
     }
     this.setData({ vin, 'vinManage.list': this.buildVinItems(vin) });
+    // 原生导航栏标题：显示上次连接的车辆/设备名称（没有则留空）
+    this.updateNavTitle(this._lastVehicle && this._lastVehicle.name);
     this.updateClock();
     this._clockTimer = setInterval(() => this.updateClock(), 1000);
 
@@ -281,7 +284,7 @@ Page({
   _clearTimers() {
     clearInterval(this._redrawTimer);
     clearInterval(this._clockTimer);
-    clearTimeout(this._speedCommitTimer);
+    this._stopSpeedTween();
     clearTimeout(this._resumeConnectTimer);
     clearTimeout(this._pairHideTimer);
     this._redrawTimer = null;
@@ -358,6 +361,15 @@ Page({
     if (clock !== this.data.clock) this.setData({ clock });
   },
 
+  // 原生导航栏标题只支持纯文本：用车辆/设备名称填充最上面那条标题栏，
+  // 没有名称时清空，保持在页面内不额外占位。
+  updateNavTitle(name) {
+    const title = String(name || '').trim();
+    if (title === this._navTitle) return;
+    this._navTitle = title;
+    wx.setNavigationBarTitle({ title });
+  },
+
   render() {
     const vs = this._vstate.get();
     const model = uiModel.build(vs);
@@ -379,7 +391,7 @@ Page({
     // }
 
     // 速度平滑过渡
-    this._tweenSpeed(model);
+    this._syncSpeed(model);
 
     const json = JSON.stringify(model);
     if (json !== this._lastModelJson) {
@@ -389,93 +401,90 @@ Page({
     this.updatePairCountdown();
   },
 
-  // ── 速度过渡动画（CSS @keyframes 方案） ────────────────────────
-  // 状态机只有 idle / animating 两态。值变化时一次 setData 同时设置
-  // main 层（旧值 + 离开动画）和 coming 层（新值 + 进入动画），CSS
-  // @keyframes 直接从 from 关键帧开始播放，不依赖两帧预置，不会延迟。
-  _tweenSpeed(model) {
+  // ── 速度平滑 ──────────────────────────────────────────────────────
+  // 车端数据约 300ms 才刷新一次，直接把整数写进界面会「一跳一跳」。
+  // 这里维护一个浮点显示值，用指数逼近持续靠近目标（50ms 一帧），
+  // 数字和速度弧都渲染插值后的值，看起来就是连续的加减速。
+  _syncSpeed(model) {
     if (!model || !model.drive) return;
     const target = model.drive.speedVal;
 
-    // 无有效速度 → 重置
+    // 无有效速度 → 停动画并显示占位
     if (target === null || target === undefined) {
-      this._speedState = null;
+      this._speedDisp = null;
+      this._speedTarget = null;
+      this._stopSpeedTween();
       model.drive.speedText = '--';
-      model.drive.speedNextText = '--';
+      model.drive.speedNextText = '';
       model.drive.speedMainClass = 'speed-at-rest';
       model.drive.speedComingClass = 'speed-at-rest';
       return;
     }
 
-    const targetInt = Math.round(target);
+    this._speedTarget = target;
+    // 首次拿到速度：直接对齐，避免从 0 开始的无意义冲刺
+    if (this._speedDisp === null || this._speedDisp === undefined) this._speedDisp = target;
+    this._applySpeedDisplay(model);
 
-    // 首次初始化
-    if (!this._speedState) {
-      this._speedState = { main: targetInt, phase: 'idle' };
-      model.drive.speedText = String(targetInt);
-      model.drive.speedNextText = String(targetInt);
-      model.drive.speedMainClass = 'speed-at-rest';
-      model.drive.speedComingClass = 'speed-at-rest';
-      return;
+    if (Math.abs(this._speedTarget - this._speedDisp) > 0.3) {
+      this._startSpeedTween();
+    } else {
+      this._speedDisp = this._speedTarget;
+      this._applySpeedDisplay(model);
+      this._stopSpeedTween();
     }
-
-    const st = this._speedState;
-
-    // 动画进行中：保持当前帧（render 每 250ms 调一次，但 CSS animation 自己跑完）
-    if (st.phase === 'animating') {
-      model.drive.speedText = String(st.prevMain);
-      model.drive.speedNextText = String(st.main);
-      model.drive.speedMainClass = 'speed-leave-' + st.dir;
-      model.drive.speedComingClass = 'speed-enter-' + st.dir;
-      // 如果动画期间目标又变了，更新 coming
-      if (targetInt !== st.main && targetInt !== st.prevMain) {
-        st.main = targetInt;
-        st.dir = targetInt > st.prevMain ? 'up' : 'down';
-        model.drive.speedNextText = String(targetInt);
-        model.drive.speedMainClass = 'speed-leave-' + st.dir;
-        model.drive.speedComingClass = 'speed-enter-' + st.dir;
-        clearTimeout(this._speedCommitTimer);
-        this._speedCommitTimer = setTimeout(() => {
-          this._finishSpeedAnim();
-        }, SPEED_TWEEN_MS);
-      }
-      return;
-    }
-
-    // idle：值未变
-    if (st.main === targetInt) {
-      model.drive.speedText = String(targetInt);
-      model.drive.speedNextText = String(targetInt);
-      model.drive.speedMainClass = 'speed-at-rest';
-      model.drive.speedComingClass = 'speed-at-rest';
-      return;
-    }
-
-    // 值变化 → 立即启动动画
-    const dir = targetInt > st.main ? 'up' : 'down';
-    const prevMain = st.main;
-    st.phase = 'animating';
-    st.prevMain = prevMain;
-    st.main = targetInt;
-    st.dir = dir;
-    model.drive.speedText = String(prevMain);
-    model.drive.speedNextText = String(targetInt);
-    model.drive.speedMainClass = 'speed-leave-' + dir;
-    model.drive.speedComingClass = 'speed-enter-' + dir;
-
-    clearTimeout(this._speedCommitTimer);
-    this._speedCommitTimer = setTimeout(() => this._finishSpeedAnim(), SPEED_TWEEN_MS);
   },
 
-  // 动画结束：把 coming 转正，回到 idle
-  _finishSpeedAnim() {
-    const st = this._speedState;
-    if (!st || st.phase !== 'animating') return;
-    st.phase = 'idle';
-    delete st.prevMain;
-    const fresh = uiModel.build(this._vstate.get());
-    this._tweenSpeed(fresh);
-    this.setData({ model: fresh });
+  // 把插值后的速度写进页面模型（数字 + 速度弧）
+  _applySpeedDisplay(model) {
+    model.drive.speedText = String(Math.round(this._speedDisp));
+    model.drive.speedNextText = '';
+    model.drive.speedMainClass = 'speed-at-rest';
+    model.drive.speedComingClass = 'speed-at-rest';
+    model.drive.speedVal = this._speedDisp;
+    model.drive.speedArcStyle = uiModel.buildSpeedArcStyle(this._speedDisp);
+  },
+
+  _startSpeedTween() {
+    if (this._speedTweenTimer) return;
+    this._speedTweenLast = Date.now();
+    this._speedTweenTimer = setInterval(() => this._speedTick(), SPEED_TWEEN_STEP_MS);
+  },
+
+  _stopSpeedTween() {
+    if (this._speedTweenTimer) clearInterval(this._speedTweenTimer);
+    this._speedTweenTimer = null;
+  },
+
+  // 指数逼近：disp += (target - disp) * (1 - e^(-dt/tau))
+  // 用真实 dt 计算，定时器被系统节流时也不会算错。
+  _speedTick() {
+    const target = this._speedTarget;
+    if (target === null || target === undefined
+      || this._speedDisp === null || this._speedDisp === undefined) {
+      this._stopSpeedTween();
+      return;
+    }
+    const now = Date.now();
+    const dt = Math.max(1, now - (this._speedTweenLast || now));
+    this._speedTweenLast = now;
+    const k = 1 - Math.exp(-dt / SPEED_TWEEN_TAU_MS);
+    let disp = this._speedDisp + (target - this._speedDisp) * k;
+    if (Math.abs(target - disp) < 0.3) disp = target;
+
+    const prevInt = Math.round(this._speedDisp);
+    this._speedDisp = disp;
+    // 只更新速度相关字段，避免每 50ms 重渲染整个仪表
+    if (this.data.model && this.data.model.drive) {
+      const patch = {
+        'model.drive.speedVal': disp,
+        'model.drive.speedArcStyle': uiModel.buildSpeedArcStyle(disp),
+      };
+      const curInt = Math.round(disp);
+      if (curInt !== prevInt) patch['model.drive.speedText'] = String(curInt);
+      this.setData(patch);
+    }
+    if (disp === target) this._stopSpeedTween();
   },
 
   // ── 配钥浮层 ──────────────────────────────────────────────────────
@@ -710,6 +719,7 @@ Page({
     }
     if (prev && prev !== next && this._lastVehicle) {
       this._lastVehicle = null;
+      this.updateNavTitle('');
       try { wx.removeStorageSync(STORAGE_LAST_VEHICLE); } catch (e) { /* 忽略 */ }
     }
     if (next) this._vinList = writeVinList((this._vinList || []).concat(next));
@@ -826,6 +836,7 @@ Page({
       wx.setStorageSync(STORAGE_LAST_VEHICLE, JSON.stringify(rec));
       this._lastVehicle = rec;
       this._vinList = writeVinList([vin].concat(this._vinList || []));
+      this.updateNavTitle(name);
       if (this.data.vinManage.active) {
         this.setData({ 'vinManage.list': this.buildVinItems(vin) });
       }
