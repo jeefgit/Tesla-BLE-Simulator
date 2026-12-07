@@ -317,18 +317,29 @@ class BleLink {
     const targets = (Array.isArray(targetNames) ? targetNames : [targetNames])
       .map(nameNorm).filter(Boolean);
     const seen = Object.create(null);
+    // 本次扫描期间真正收到过广播的设备。iOS 重新打开适配器后，缓存里的旧
+    // deviceId 可能已失效，直接连会一直等到系统超时；必须重新发现后再连。
+    const fresh = Object.create(null);
     this._log('[scan] 目标广播名: ' + targets.join(' 或 '));
 
-    const findMatch = (devices) => {
+    const noteSeen = (devices) => {
+      for (let i = 0; i < devices.length; i++) {
+        const d = devices[i] || {};
+        const k1 = nameNorm(d.name || '');
+        const k2 = nameNorm(d.localName || '');
+        if (k1 && !seen[k1]) seen[k1] = true;
+        if (k2 && !seen[k2]) seen[k2] = true;
+      }
+    };
+
+    // 只匹配本次扫描新发现的设备，忽略适配器缓存的旧结果
+    const findFresh = (devices) => {
       for (let i = 0; i < devices.length; i++) {
         const d = devices[i];
+        if (!d || !d.deviceId || !fresh[d.deviceId]) continue;
         // 微信的 name 可能是缓存/车机自定义名，localName 才是广播名，两者都要检查
         const name = d.name || '';
         const localName = d.localName || '';
-        const k1 = nameNorm(name);
-        const k2 = nameNorm(localName);
-        if (k1 && !seen[k1]) seen[k1] = true;
-        if (k2 && !seen[k2]) seen[k2] = true;
         if (nameMatches(name, targets) || nameMatches(localName, targets)) return d;
       }
       return null;
@@ -365,7 +376,13 @@ class BleLink {
 
       // 先注册监听再开扫描，避免漏掉扫描启动瞬间上报的设备
       wx.onBluetoothDeviceFound((res) => {
-        const dev = findMatch((res && res.devices) || []);
+        const devices = (res && res.devices) || [];
+        for (let i = 0; i < devices.length; i++) {
+          const d = devices[i];
+          if (d && d.deviceId) fresh[d.deviceId] = true;
+        }
+        noteSeen(devices);
+        const dev = findFresh(devices);
         if (dev) finish(resolve, dev);
       });
 
@@ -374,9 +391,8 @@ class BleLink {
       wxp(wx.startBluetoothDevicesDiscovery, { allowDuplicatesKey: true })
         .then(() => wxp(wx.getBluetoothDevices).catch(() => null))
         .then((res) => {
-          if (!res) return;
-          const dev = findMatch(res.devices || []);
-          if (dev) finish(resolve, dev);
+          // 缓存只用来补全超时提示，不用来直接发起连接
+          if (res) noteSeen(res.devices || []);
         })
         .catch((e) => finish(reject, e));
     });
@@ -479,7 +495,7 @@ class BleLink {
       if (!dev) { this._setState(STATE.IDLE, '扫描已取消'); return; }
       this._deviceId = dev.deviceId;
       this._setState(STATE.CONNECTING, 'deviceId=' + dev.deviceId);
-      await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 8000 });
+      await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 2000 });
       if (gen !== this._gen) return;
       await this._discover();
       await this._negotiateMtu();
@@ -488,7 +504,7 @@ class BleLink {
       this._setState(STATE.READY, '分片=' + this._chunkSize + 'B');
     } catch (e) {
       if (gen !== this._gen) return;
-      this._cleanupDevice();
+      await this._cleanupDevice();
       this._setState(STATE.ERROR, e.message);
       throw e;
     }
@@ -515,7 +531,7 @@ class BleLink {
     try {
       await this._ensureAdapter();
       if (gen !== this._gen) return;
-      await wxp(wx.createBLEConnection, { deviceId: deviceId, timeout: 8000 });
+      await wxp(wx.createBLEConnection, { deviceId: deviceId, timeout: 2000 });
       if (gen !== this._gen) return;
       await this._discover();
       await this._negotiateMtu();
@@ -524,17 +540,21 @@ class BleLink {
       this._setState(STATE.READY, '手动选择 分片=' + this._chunkSize + 'B');
     } catch (e) {
       if (gen !== this._gen) return;
-      this._cleanupDevice();
+      await this._cleanupDevice();
       this._setState(STATE.ERROR, e.message);
       throw e;
     }
   }
 
-  _cleanupDevice() {
-    if (this._deviceId) {
-      const id = this._deviceId;
-      this._deviceId = null;
-      wxp(wx.closeBLEConnection, { deviceId: id }).catch(() => {});
+  // 关闭失败的那条连接，并等关闭真正完成再让流程继续。
+  // 上一次连接请求还没收尾就发新的，iOS 会继续等到超时。
+  async _cleanupDevice() {
+    const id = this._deviceId;
+    this._deviceId = null;
+    if (id) {
+      try {
+        await withTimeout(wxp(wx.closeBLEConnection, { deviceId: id }), 1000);
+      } catch (e) { /* 忽略 */ }
     }
     clearTimeout(this._reconnectTimer);
   }
@@ -560,7 +580,7 @@ class BleLink {
         await this._ensureAdapter();
         if (gen !== this._gen) return;
         this._deviceId = this._manualDeviceId;
-        await wxp(wx.createBLEConnection, { deviceId: this._manualDeviceId, timeout: 8000 });
+        await wxp(wx.createBLEConnection, { deviceId: this._manualDeviceId, timeout: 2000 });
         if (gen !== this._gen) return;
         await this._discover();
         await this._negotiateMtu();
@@ -581,7 +601,7 @@ class BleLink {
     if (gen !== this._gen) return;
     if (!dev) return; // 扫描被主动取消，停止本轮重连
     this._deviceId = dev.deviceId;
-    await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 8000 });
+    await wxp(wx.createBLEConnection, { deviceId: dev.deviceId, timeout: 2000 });
     if (gen !== this._gen) return;
     await this._discover();
     await this._negotiateMtu();
@@ -645,7 +665,11 @@ class BleLink {
   }
 
   // ── 断开 ──────────────────────────────────────────────────────────
-  async disconnect() {
+  // opts.keepAdapter=true：只断开连接，保持适配器打开（切后台用）。
+  // iOS 上 closeBluetoothAdapter 会让已发现的外设句柄失效，回前台再直连
+  // 旧 deviceId 会一直等到系统超时，所以后台只关连接、不关适配器。
+  async disconnect(opts) {
+    const keepAdapter = !!(opts && opts.keepAdapter);
     this._wantDisconnect = true;
     this._gen++;
     clearTimeout(this._reconnectTimer);
@@ -656,9 +680,11 @@ class BleLink {
     if (id) {
       try { await withTimeout(wxp(wx.closeBLEConnection, { deviceId: id }), 1500); } catch (e) { /* 忽略 */ }
     }
-    try { await withTimeout(wxp(wx.closeBluetoothAdapter), 1500); } catch (e) { /* 忽略 */ }
-    // 适配器已关闭，下次 openBluetoothAdapter 后需要重新注册全局监听
-    this._globalHooksInstalled = false;
+    if (!keepAdapter) {
+      try { await withTimeout(wxp(wx.closeBluetoothAdapter), 1500); } catch (e) { /* 忽略 */ }
+      // 适配器已关闭，下次 openBluetoothAdapter 后需要重新注册全局监听
+      this._globalHooksInstalled = false;
+    }
     this._setState(STATE.IDLE, '已断开');
   }
 

@@ -310,7 +310,9 @@ Page({
     if (Object.keys(patch).length) this.setData(patch);
     if (this._link) this._link.stopScanNow();
     if (this._client) this._client.stop();
-    if (this._link) this._link.disconnect();
+    // 只断开连接、保留适配器：iOS 上关适配器会让已发现的外设句柄失效，
+    // 回前台直连旧 deviceId 会一直超时
+    if (this._link) this._link.disconnect({ keepAdapter: true });
   },
 
   // 回前台：恢复定时器 + 轮询，并自动重连上次的车机
@@ -845,7 +847,9 @@ Page({
     }
   },
 
-  // 启动时自动重连上次车机：先按 deviceId 直连，失败再按广播名扫描
+  // 启动/回前台自动重连上次车机：第一次按 deviceId 直连（快），之后每次
+  // 都重新扫描发现设备再连，并退避重试。iOS 上旧 deviceId 在适配器重启
+  // 或连接残留时可能失效，必须重新发现；连续失败则交给用户手动选择。
   autoConnectLast() {
     const saved = this._lastVehicle;
     const vin = this.normalizedVin();
@@ -856,15 +860,32 @@ Page({
     if (this._scanning || this.data.scan.active) return; // 用户已经手动开始扫描时不抢占
     this.pushLog('自动连接上次车机：' + (saved.name || saved.deviceId));
     this._autoConnecting = true;
-    this._link.connectDevice(saved.deviceId, vin).catch((e) => {
-      if (!this._autoConnecting) return; // 用户已手动接管，不再继续自动流程
-      this.pushLog('直连上次设备失败（' + e.message + '），改为按广播名扫描', true);
-      return this._link.connect(vin);
-    }).catch((e) => {
-      if (this._autoConnecting) this.pushLog('自动连接失败：' + e.message + '，请点击「连接」选择车辆', true);
-    }).then(() => {
-      this._autoConnecting = false;
-    });
+    const MAX_ATTEMPTS = 3;
+
+    const attempt = (n) => {
+      if (!this._autoConnecting) return;
+      // 直连只试第一次；失败后必须重新扫描，拿本次会话真正发现的设备再连
+      const task = n === 1 ? this._link.connectDevice(saved.deviceId, vin) : this._link.connect(vin);
+      task.then(() => {
+        this._autoConnecting = false;
+      }).catch((e) => {
+        if (!this._autoConnecting) return; // 用户已手动接管，不再继续自动流程
+        this.pushLog('第 ' + n + ' 次自动连接失败（' + e.message + '）', true);
+        if (n >= MAX_ATTEMPTS) {
+          this._autoConnecting = false;
+          this.pushLog('自动连接失败：请确认车机/模拟器仍在广播，或点击「连接」选择车辆', true);
+          return;
+        }
+        // 退避重试：给 BLE 栈时间释放上一次失败的连接
+        setTimeout(() => {
+          if (!this._autoConnecting) return;
+          const state = this._link.state;
+          if (state === 'ready' || state === 'connecting' || state === 'scanning' || state === 'reconnecting') return;
+          attempt(n + 1);
+        }, 1500 * n);
+      });
+    };
+    attempt(1);
   },
 
   // 扫描所有 BLE 设备并列出，由用户手动选择要连接的车。
