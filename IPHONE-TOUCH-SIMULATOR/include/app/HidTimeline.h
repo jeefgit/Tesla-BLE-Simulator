@@ -4,7 +4,7 @@
 
 namespace hid {
 
-constexpr uint8_t kPointCount = 5;
+constexpr uint8_t kPointCount = 6;
 constexpr uint8_t kMaxActions = 32;
 
 struct Point {

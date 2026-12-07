@@ -35,7 +35,7 @@ pio run -e physical-pads -t upload
 ## 当前功能
 
 - BLE HID 广播、加密配对和断线重广播；
-- 屏幕五点坐标测试、模板加载、保存、回放和急停；
+- 屏幕六点坐标测试、模板加载、保存、回放和急停；
 - 归一化坐标持久化到 NVS；
 - 非阻塞固定时间轴回放；
 - 串口命令可直接测试移动、点击和宏；
@@ -45,8 +45,8 @@ pio run -e physical-pads -t upload
 
 ```text
 STATUS
-SET <0..4> <x> <y>
-TEST <0..4> [ms]
+SET <0..5> <x> <y>
+TEST <0..5> [ms]
 TEMPLATE
 SAVE
 LOAD

@@ -15,7 +15,7 @@ constexpr char kPrefsLoopGapKey[] = "lgap";
 constexpr char kPrefsPointsKey[] = "points";
 constexpr char kPrefsActionsKey[] = "actions";
 constexpr char kPrefsActionCountKey[] = "count";
-constexpr uint8_t kPrefsVersion = 1;
+constexpr uint8_t kPrefsVersion = 2;
 
 struct StoredPoint {
   float x;
@@ -41,18 +41,20 @@ void HidTimeline::resetTemplate() {
   m_macro.points[1] = {0.120f, 0.530f, "Reward 1"};
   m_macro.points[2] = {0.500f, 0.530f, "Reward 2"};
   m_macro.points[3] = {0.800f, 0.530f, "Reward 3"};
-  m_macro.points[4] = {0.95f, 0.05f, "Close"};
+  m_macro.points[4] = {0.920f, 0.086f, "Close"};
+  m_macro.points[5] = {0.500f, 0.750f, "Final"};
   m_macro.loopCount = 1;
   m_macro.loopGapMs = 60000;
-  m_macro.actionCount = 7;
+  m_macro.actionCount = 8;
 
   m_macro.actions[0] = {0, 60, 0};
-  m_macro.actions[1] = {1, 60, 1200};
+  m_macro.actions[1] = {1, 60, 1000};
   m_macro.actions[2] = {4, 60, 12000};
   m_macro.actions[3] = {2, 60, 1000};
   m_macro.actions[4] = {4, 60, 12000};
   m_macro.actions[5] = {3, 60, 1000};
   m_macro.actions[6] = {4, 60, 12000};
+  m_macro.actions[7] = {5, 60, 1000};
 }
 
 bool HidTimeline::save() {

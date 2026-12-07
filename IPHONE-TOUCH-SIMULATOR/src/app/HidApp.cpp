@@ -8,6 +8,15 @@
 
 #include "board.h"
 
+namespace {
+
+constexpr int32_t kPointRowStartY = 158;
+constexpr int32_t kPointRowSpacing = 31;
+constexpr int32_t kPointRowHeight = 28;
+constexpr int32_t kControlsY = 372;
+
+}  // namespace
+
 void HidApp::begin() {
   if (!m_display.begin()) {
     Serial.println("[DISP] initialization failed");
@@ -86,7 +95,7 @@ void HidApp::buildUi() {
   lv_label_set_text(title, "HID MODE");
   lv_obj_set_style_text_font(title, &lv_font_montserrat_28, 0);
   lv_obj_set_style_text_color(title, lv_color_hex(0x4CC2FF), 0);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 34);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 18);
 
   m_statusLabel = lv_label_create(scr);
   lv_label_set_text(m_statusLabel, "BLE: starting...");
@@ -94,7 +103,7 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_align(m_statusLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(m_statusLabel, &lv_font_montserrat_20, 0);
   lv_obj_set_style_text_color(m_statusLabel, lv_color_white(), 0);
-  lv_obj_align(m_statusLabel, LV_ALIGN_TOP_MID, 0, 92);
+  lv_obj_align(m_statusLabel, LV_ALIGN_TOP_MID, 0, 58);
 
   m_touchLabel = lv_label_create(scr);
   lv_label_set_text(m_touchLabel, "Touch: --");
@@ -102,7 +111,7 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_align(m_touchLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(m_touchLabel, &lv_font_montserrat_18, 0);
   lv_obj_set_style_text_color(m_touchLabel, lv_color_hex(0xB8C2CC), 0);
-  lv_obj_align(m_touchLabel, LV_ALIGN_TOP_MID, 0, 160);
+  lv_obj_align(m_touchLabel, LV_ALIGN_TOP_MID, 0, 110);
 
   m_cmdLabel = lv_label_create(scr);
   lv_label_set_text(m_cmdLabel, "waiting for USB command");
@@ -110,14 +119,14 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_align(m_cmdLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(m_cmdLabel, &lv_font_montserrat_16, 0);
   lv_obj_set_style_text_color(m_cmdLabel, lv_color_hex(0x7FE08A), 0);
-  lv_obj_align(m_cmdLabel, LV_ALIGN_TOP_MID, 0, 210);
+  lv_obj_align(m_cmdLabel, LV_ALIGN_TOP_MID, 0, 135);
 
   for (uint8_t i = 0; i < hid::kPointCount; ++i) {
-    const int32_t y = 176 + i * 38;
+    const int32_t y = kPointRowStartY + i * kPointRowSpacing;
     lv_obj_t* row = lv_obj_create(scr);
     lv_obj_remove_style_all(row);
     lv_obj_set_pos(row, 28, y);
-    lv_obj_set_size(row, 410, 34);
+    lv_obj_set_size(row, 410, kPointRowHeight);
     lv_obj_set_style_radius(row, 8, 0);
     lv_obj_set_style_bg_color(row, lv_color_hex(0x10151A), 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
@@ -127,13 +136,13 @@ void HidApp::buildUi() {
     lv_obj_set_style_text_font(m_pointLabels[i],
                                &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(m_pointLabels[i], lv_color_white(), 0);
-    lv_obj_set_pos(m_pointLabels[i], 14, 7);
+    lv_obj_set_pos(m_pointLabels[i], 14, 5);
 
     lv_obj_t* test = lv_label_create(row);
     lv_label_set_text(test, "[TEST]");
     lv_obj_set_style_text_font(test, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(test, lv_color_hex(0x4CC2FF), 0);
-    lv_obj_set_pos(test, 332, 8);
+    lv_obj_set_pos(test, 332, 5);
   }
 
   const char* controls[] = {"TEMPLATE", "PLAY", "STOP", "SAVE"};
@@ -141,7 +150,7 @@ void HidApp::buildUi() {
   for (uint8_t i = 0; i < 4; ++i) {
     lv_obj_t* button = lv_obj_create(scr);
     lv_obj_remove_style_all(button);
-    lv_obj_set_pos(button, controlX[i], 372);
+    lv_obj_set_pos(button, controlX[i], kControlsY);
     lv_obj_set_size(button, 100, 38);
     lv_obj_set_style_radius(button, 8, 0);
     lv_obj_set_style_bg_color(button, lv_color_hex(0x17364A), 0);
@@ -204,8 +213,8 @@ void HidApp::pollTouch() {
 bool HidApp::pointHit(int16_t x, int16_t y) {
   if (x >= 350 && x <= 438) {
     for (uint8_t i = 0; i < hid::kPointCount; ++i) {
-      const int32_t rowY = 176 + i * 38;
-      if (y >= rowY && y <= rowY + 34) {
+      const int32_t rowY = kPointRowStartY + i * kPointRowSpacing;
+      if (y >= rowY && y < rowY + kPointRowHeight) {
         m_player.testPoint(i);
         char result[80];
         snprintf(result, sizeof(result), "TEST P%u -> sent", i);
@@ -215,7 +224,7 @@ bool HidApp::pointHit(int16_t x, int16_t y) {
     }
   }
 
-  if (y >= 372 && y <= 410) {
+  if (y >= kControlsY && y <= kControlsY + 38) {
     if (x >= 18 && x <= 118) {
       m_timeline.resetTemplate();
       m_timeline.save();
@@ -425,7 +434,7 @@ void HidApp::handleCommand(char* line) {
     if (sscanf(arg, "%u %f %f", &point, &x, &y) != 3 ||
         point >= hid::kPointCount || x < 0.0f || x > 1.0f ||
         y < 0.0f || y > 1.0f) {
-      showResult("ERR SET <0..4> <x0..1> <y0..1>");
+      showResult("ERR SET <0..5> <x0..1> <y0..1>");
       return;
     }
     m_timeline.macro().points[point].x = x;
@@ -441,7 +450,7 @@ void HidApp::handleCommand(char* line) {
     unsigned ms = CFG_HID_CLICK_HOLD_MS;
     if (sscanf(arg, "%u %u", &point, &ms) < 1 ||
         point >= hid::kPointCount) {
-      showResult("ERR TEST <0..4> [ms]");
+      showResult("ERR TEST <0..5> [ms]");
       return;
     }
     m_player.testPoint(static_cast<uint8_t>(point),
@@ -522,15 +531,15 @@ void HidApp::printHelp() {
   Serial.println("  RELEASE             立即松开所有按键");
   Serial.println("  ROTATE              画面顺时针旋转 90°");
   Serial.println("  BRIGHT <0..255>     设置并保存亮度");
-  Serial.println("  SET <0..4> <x> <y>  设置并保存归一化点坐标");
-  Serial.println("  TEST <0..4> [ms]    测试指定点");
+  Serial.println("  SET <0..5> <x> <y>  设置并保存归一化点坐标");
+  Serial.println("  TEST <0..5> [ms]    测试指定点");
   Serial.println("  TEMPLATE            加载三广告模板");
   Serial.println("  SAVE                保存宏和坐标");
   Serial.println("  LOAD                从 NVS 加载宏");
   Serial.println("  PLAY                回放宏");
   Serial.println("  STOP                停止并立即松开");
   Serial.println("  LOOP <count>        设置循环次数");
-  Serial.println("  COORDS              打印五点坐标");
+  Serial.println("  COORDS              打印六点坐标");
 }
 
 void HidApp::printStatus() {
