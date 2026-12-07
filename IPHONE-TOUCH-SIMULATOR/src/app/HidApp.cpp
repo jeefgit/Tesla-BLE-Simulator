@@ -10,10 +10,19 @@
 
 namespace {
 
-constexpr int32_t kPointRowStartY = 158;
-constexpr int32_t kPointRowSpacing = 31;
-constexpr int32_t kPointRowHeight = 28;
 constexpr int32_t kControlsY = 372;
+constexpr int32_t kControlWidth = 150;
+constexpr int32_t kControlHeight = 52;
+constexpr int32_t kPlayX = 68;
+constexpr int32_t kStopX = 248;
+
+void formatDuration(char* buffer, size_t size, uint32_t ms) {
+  const uint32_t seconds = ms / 1000;
+  snprintf(buffer, size, "%02lu:%02lu:%02lu",
+           static_cast<unsigned long>(seconds / 3600),
+           static_cast<unsigned long>((seconds / 60) % 60),
+           static_cast<unsigned long>(seconds % 60));
+}
 
 }  // namespace
 
@@ -33,8 +42,8 @@ void HidApp::begin() {
 
   buildUi();
   m_timeline.begin();
-  updatePointUi();
   updateBleUi();
+  updateRuntimeUi();
 
   // 强制渲染第一帧：不依赖 loop() 里的 lv_timer_handler 是否按预期触发。
   // 成功后屏幕应立即出现 HID 界面；若仍全黑，日志会显示是否走到 flush。
@@ -83,6 +92,7 @@ void HidApp::loop() {
   if (now - m_lastStatusMs >= CFG_HID_STATUS_MS) {
     m_lastStatusMs = now;
     updateBleUi();
+    updateRuntimeUi();
   }
 }
 
@@ -101,75 +111,67 @@ void HidApp::buildUi() {
   lv_label_set_text(m_statusLabel, "BLE: starting...");
   lv_obj_set_width(m_statusLabel, 420);
   lv_obj_set_style_text_align(m_statusLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(m_statusLabel, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_font(m_statusLabel, &lv_font_montserrat_16, 0);
   lv_obj_set_style_text_color(m_statusLabel, lv_color_white(), 0);
-  lv_obj_align(m_statusLabel, LV_ALIGN_TOP_MID, 0, 58);
+  lv_obj_align(m_statusLabel, LV_ALIGN_TOP_MID, 0, 62);
 
-  m_touchLabel = lv_label_create(scr);
-  lv_label_set_text(m_touchLabel, "Touch: --");
-  lv_obj_set_width(m_touchLabel, 420);
-  lv_obj_set_style_text_align(m_touchLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(m_touchLabel, &lv_font_montserrat_18, 0);
-  lv_obj_set_style_text_color(m_touchLabel, lv_color_hex(0xB8C2CC), 0);
-  lv_obj_align(m_touchLabel, LV_ALIGN_TOP_MID, 0, 110);
+  m_runLabel = lv_label_create(scr);
+  lv_label_set_text(m_runLabel, "READY");
+  lv_obj_set_width(m_runLabel, 420);
+  lv_obj_set_style_text_align(m_runLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(m_runLabel, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(m_runLabel, lv_color_hex(0x4CC2FF), 0);
+  lv_obj_align(m_runLabel, LV_ALIGN_TOP_MID, 0, 128);
 
-  m_cmdLabel = lv_label_create(scr);
-  lv_label_set_text(m_cmdLabel, "waiting for USB command");
-  lv_obj_set_width(m_cmdLabel, 420);
-  lv_obj_set_style_text_align(m_cmdLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(m_cmdLabel, &lv_font_montserrat_16, 0);
-  lv_obj_set_style_text_color(m_cmdLabel, lv_color_hex(0x7FE08A), 0);
-  lv_obj_align(m_cmdLabel, LV_ALIGN_TOP_MID, 0, 135);
+  m_roundLabel = lv_label_create(scr);
+  lv_label_set_text(m_roundLabel, "Rounds completed: 0 / 1");
+  lv_obj_set_width(m_roundLabel, 420);
+  lv_obj_set_style_text_align(m_roundLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(m_roundLabel, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(m_roundLabel, lv_color_white(), 0);
+  lv_obj_align(m_roundLabel, LV_ALIGN_TOP_MID, 0, 187);
 
-  for (uint8_t i = 0; i < hid::kPointCount; ++i) {
-    const int32_t y = kPointRowStartY + i * kPointRowSpacing;
-    lv_obj_t* row = lv_obj_create(scr);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_pos(row, 28, y);
-    lv_obj_set_size(row, 410, kPointRowHeight);
-    lv_obj_set_style_radius(row, 8, 0);
-    lv_obj_set_style_bg_color(row, lv_color_hex(0x10151A), 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+  m_actionLabel = lv_label_create(scr);
+  lv_label_set_text(m_actionLabel, "Action: --");
+  lv_obj_set_width(m_actionLabel, 420);
+  lv_obj_set_style_text_align(m_actionLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(m_actionLabel, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(m_actionLabel, lv_color_hex(0xB8C2CC), 0);
+  lv_obj_align(m_actionLabel, LV_ALIGN_TOP_MID, 0, 229);
 
-    m_pointLabels[i] = lv_label_create(row);
-    lv_label_set_text(m_pointLabels[i], "--");
-    lv_obj_set_style_text_font(m_pointLabels[i],
-                               &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(m_pointLabels[i], lv_color_white(), 0);
-    lv_obj_set_pos(m_pointLabels[i], 14, 5);
+  m_elapsedLabel = lv_label_create(scr);
+  lv_label_set_text(m_elapsedLabel, "Elapsed: 00:00:00");
+  lv_obj_set_width(m_elapsedLabel, 420);
+  lv_obj_set_style_text_align(m_elapsedLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(m_elapsedLabel, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(m_elapsedLabel, lv_color_hex(0xB8C2CC), 0);
+  lv_obj_align(m_elapsedLabel, LV_ALIGN_TOP_MID, 0, 271);
 
-    lv_obj_t* test = lv_label_create(row);
-    lv_label_set_text(test, "[TEST]");
-    lv_obj_set_style_text_font(test, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(test, lv_color_hex(0x4CC2FF), 0);
-    lv_obj_set_pos(test, 332, 5);
-  }
+  m_nextLabel = lv_label_create(scr);
+  lv_label_set_text(m_nextLabel, "Next step in: --");
+  lv_obj_set_width(m_nextLabel, 420);
+  lv_obj_set_style_text_align(m_nextLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(m_nextLabel, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(m_nextLabel, lv_color_hex(0xB8C2CC), 0);
+  lv_obj_align(m_nextLabel, LV_ALIGN_TOP_MID, 0, 313);
 
-  const char* controls[] = {"TEMPLATE", "PLAY", "STOP", "SAVE"};
-  const int32_t controlX[] = {18, 128, 238, 348};
-  for (uint8_t i = 0; i < 4; ++i) {
+  const char* controls[] = {"PLAY", "STOP"};
+  const int32_t controlX[] = {kPlayX, kStopX};
+  for (uint8_t i = 0; i < 2; ++i) {
     lv_obj_t* button = lv_obj_create(scr);
     lv_obj_remove_style_all(button);
     lv_obj_set_pos(button, controlX[i], kControlsY);
-    lv_obj_set_size(button, 100, 38);
+    lv_obj_set_size(button, kControlWidth, kControlHeight);
     lv_obj_set_style_radius(button, 8, 0);
-    lv_obj_set_style_bg_color(button, lv_color_hex(0x17364A), 0);
+    lv_obj_set_style_bg_color(
+        button, lv_color_hex(i == 0 ? 0x126A91 : 0x782C36), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_t* label = lv_label_create(button);
     lv_label_set_text(label, controls[i]);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
   }
-
-  // 触摸位置指示点；松手后隐藏。
-  m_dot = lv_obj_create(scr);
-  lv_obj_remove_style_all(m_dot);
-  lv_obj_set_size(m_dot, 18, 18);
-  lv_obj_set_style_radius(m_dot, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_bg_color(m_dot, lv_color_hex(0xFF4D5E), 0);
-  lv_obj_set_style_bg_opa(m_dot, LV_OPA_COVER, 0);
-  lv_obj_set_hidden(m_dot, true);
 }
 
 void HidApp::pollTouch() {
@@ -186,76 +188,31 @@ void HidApp::pollTouch() {
   int16_t y = 0;
   const bool pressed = m_touch.poll(x, y);
   if (!pressed) {
-    if (m_touching) {
-      m_touching = false;
-      lv_obj_set_hidden(m_dot, true);
-    }
+    m_touching = false;
     return;
   }
 
-  m_display.mapTouchToScreen(x, y);
-  if (m_touching && x == m_lastX && y == m_lastY) {
+  if (m_touching) {
     return;
   }
   m_touching = true;
-  m_lastX = x;
-  m_lastY = y;
-
-  const float nx = static_cast<float>(x) / (board::kWidth - 1);
-  const float ny = static_cast<float>(y) / (board::kHeight - 1);
-  lv_label_set_text_fmt(m_touchLabel, "Touch: %d, %d  (%.3f, %.3f)", x, y, nx,
-                        ny);
-  lv_obj_set_pos(m_dot, x - 9, y - 9);
-  lv_obj_set_hidden(m_dot, false);
-  pointHit(x, y);
+  m_display.mapTouchToScreen(x, y);
+  handleScreenTouch(x, y);
 }
 
-bool HidApp::pointHit(int16_t x, int16_t y) {
-  if (x >= 350 && x <= 438) {
-    for (uint8_t i = 0; i < hid::kPointCount; ++i) {
-      const int32_t rowY = kPointRowStartY + i * kPointRowSpacing;
-      if (y >= rowY && y < rowY + kPointRowHeight) {
-        m_player.testPoint(i);
-        char result[80];
-        snprintf(result, sizeof(result), "TEST P%u -> sent", i);
-        showResult(result);
-        return true;
-      }
-    }
+void HidApp::handleScreenTouch(int16_t x, int16_t y) {
+  if (y < kControlsY || y >= kControlsY + kControlHeight) {
+    return;
   }
 
-  if (y >= kControlsY && y <= kControlsY + 38) {
-    if (x >= 18 && x <= 118) {
-      m_timeline.resetTemplate();
-      m_timeline.save();
-      updatePointUi();
-      showResult("Template loaded");
-      return true;
-    }
-    if (x >= 128 && x <= 228) {
-      m_player.play();
-      showResult("Playback started");
-      return true;
-    }
-    if (x >= 238 && x <= 338) {
-      m_player.stop();
-      showResult("Playback stopped");
-      return true;
-    }
-    if (x >= 348 && x <= 448) {
-      showResult(m_timeline.save() ? "Macro saved" : "ERR save failed");
-      return true;
-    }
-  }
-  return false;
-}
-
-void HidApp::updatePointUi() {
-  const hid::Macro& macro = m_timeline.macro();
-  for (uint8_t i = 0; i < hid::kPointCount; ++i) {
-    lv_label_set_text_fmt(m_pointLabels[i], "P%u  %-9s  %.3f, %.3f",
-                          i, macro.points[i].name, macro.points[i].x,
-                          macro.points[i].y);
+  if (x >= kPlayX && x < kPlayX + kControlWidth) {
+    m_player.play();
+    showResult("Playback started");
+    updateRuntimeUi();
+  } else if (x >= kStopX && x < kStopX + kControlWidth) {
+    m_player.stop();
+    showResult("Playback stopped");
+    updateRuntimeUi();
   }
 }
 
@@ -440,7 +397,6 @@ void HidApp::handleCommand(char* line) {
     m_timeline.macro().points[point].x = x;
     m_timeline.macro().points[point].y = y;
     m_timeline.save();
-    updatePointUi();
     snprintf(result, sizeof(result), "P%u = %.3f, %.3f", point, x, y);
     showResult(result);
     return;
@@ -462,7 +418,7 @@ void HidApp::handleCommand(char* line) {
   if (strcasecmp(cmd, "TEMPLATE") == 0) {
     m_timeline.resetTemplate();
     m_timeline.save();
-    updatePointUi();
+    updateRuntimeUi();
     showResult("3-ad template loaded");
     return;
   }
@@ -472,7 +428,7 @@ void HidApp::handleCommand(char* line) {
   }
   if (strcasecmp(cmd, "LOAD") == 0) {
     if (m_timeline.load()) {
-      updatePointUi();
+      updateRuntimeUi();
       showResult("Macro loaded");
     } else {
       showResult("No valid macro");
@@ -482,11 +438,13 @@ void HidApp::handleCommand(char* line) {
   if (strcasecmp(cmd, "PLAY") == 0) {
     m_player.play();
     showResult("Playback started");
+    updateRuntimeUi();
     return;
   }
   if (strcasecmp(cmd, "STOP") == 0) {
     m_player.stop();
     showResult("Playback stopped");
+    updateRuntimeUi();
     return;
   }
   if (strcasecmp(cmd, "LOOP") == 0) {
@@ -502,6 +460,7 @@ void HidApp::handleCommand(char* line) {
     m_timeline.save();
     snprintf(result, sizeof(result), "LOOP %u", count);
     showResult(result);
+    updateRuntimeUi();
     return;
   }
   if (strcasecmp(cmd, "COORDS") == 0) {
@@ -569,14 +528,22 @@ void HidApp::printStatus() {
                   m_hid.relSubscribed() ? 1 : 0, m_hid.disconnectCount());
   }
   Serial.printf(
-      "[HID] heap free=%u min=%u touchReady=%d last=(%d,%d) pressed=%d\r\n",
+      "[HID] heap free=%u min=%u touchReady=%d pressed=%d\r\n",
       static_cast<unsigned>(ESP.getFreeHeap()),
       static_cast<unsigned>(ESP.getMinFreeHeap()), m_touchReady ? 1 : 0,
-      m_lastX, m_lastY, m_touching ? 1 : 0);
+      m_touching ? 1 : 0);
   Serial.printf("[HID] lastCmd=%s\r\n", m_cmdText);
-  Serial.printf("[HID] player=%s actionCount=%u loop=%u\r\n",
-                m_player.stateName(), m_timeline.macro().actionCount,
-                m_timeline.macro().loopCount);
+  Serial.printf(
+      "[HID] player=%s rounds=%u/%u action=%u/%u elapsedMs=%lu nextMs=%lu\r\n",
+      m_player.stateName(),
+      static_cast<unsigned>(m_player.completedCycles()),
+      static_cast<unsigned>(m_player.totalCycles()),
+      m_player.isPlaying()
+          ? static_cast<unsigned>(m_player.currentActionIndex() + 1)
+          : 0,
+      static_cast<unsigned>(m_timeline.macro().actionCount),
+      static_cast<unsigned long>(m_player.elapsedMs()),
+      static_cast<unsigned long>(m_player.remainingMs()));
 }
 
 void HidApp::updateBleUi() {
@@ -608,11 +575,64 @@ void HidApp::updateBleUi() {
   }
 }
 
+void HidApp::updateRuntimeUi() {
+  const bool playing = m_player.isPlaying();
+  const char* state = m_player.stateName();
+  if (strcmp(state, "ready") == 0) {
+    state = "READY";
+  } else if (strcmp(state, "waiting") == 0) {
+    state = "WAITING";
+  } else if (strcmp(state, "moving") == 0) {
+    state = "MOVING";
+  } else if (strcmp(state, "holding") == 0) {
+    state = "CLICKING";
+  } else if (strcmp(state, "complete") == 0) {
+    state = "COMPLETED";
+  } else {
+    state = "STOPPED";
+  }
+  lv_label_set_text(m_runLabel, state);
+
+  lv_label_set_text_fmt(m_roundLabel, "Rounds completed: %u / %u",
+                        static_cast<unsigned>(m_player.completedCycles()),
+                        static_cast<unsigned>(m_player.totalCycles()));
+
+  if (playing) {
+    const hid::Macro& macro = m_timeline.macro();
+    const uint8_t index = m_player.currentActionIndex();
+    if (index < macro.actionCount &&
+        macro.actions[index].point < hid::kPointCount) {
+      const uint8_t point = macro.actions[index].point;
+      lv_label_set_text_fmt(m_actionLabel, "Action %u/%u: P%u %s",
+                            static_cast<unsigned>(index + 1),
+                            static_cast<unsigned>(macro.actionCount), point,
+                            macro.points[point].name);
+    } else {
+      lv_label_set_text(m_actionLabel, "Action: --");
+    }
+  } else if (strcmp(state, "COMPLETED") == 0) {
+    lv_label_set_text(m_actionLabel, "Action: all steps complete");
+  } else if (strcmp(state, "STOPPED") == 0) {
+    lv_label_set_text(m_actionLabel, "Action: stopped");
+  } else {
+    lv_label_set_text(m_actionLabel, "Action: --");
+  }
+
+  char elapsed[16];
+  formatDuration(elapsed, sizeof(elapsed), m_player.elapsedMs());
+  lv_label_set_text_fmt(m_elapsedLabel, "Elapsed: %s", elapsed);
+
+  if (playing) {
+    char remaining[16];
+    formatDuration(remaining, sizeof(remaining), m_player.remainingMs());
+    lv_label_set_text_fmt(m_nextLabel, "Next step in: %s", remaining);
+  } else {
+    lv_label_set_text(m_nextLabel, "Next step in: --");
+  }
+}
+
 void HidApp::showResult(const char* text) {
   strncpy(m_cmdText, text, sizeof(m_cmdText) - 1);
   m_cmdText[sizeof(m_cmdText) - 1] = '\0';
-  if (m_cmdLabel != nullptr) {
-    lv_label_set_text(m_cmdLabel, m_cmdText);
-  }
   Serial.printf("[HID] %s\r\n", m_cmdText);
 }

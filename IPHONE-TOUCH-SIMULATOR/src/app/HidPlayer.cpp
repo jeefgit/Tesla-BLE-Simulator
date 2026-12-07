@@ -67,11 +67,19 @@ void HidPlayer::play() {
   }
   m_actionIndex = 0;
   m_cyclesLeft = macro.loopCount == 0 ? 1 : macro.loopCount;
+  m_cyclesTotal = m_cyclesLeft;
+  m_completedCycles = 0;
+  m_runStartedMs = millis();
+  m_lastElapsedMs = 0;
+  m_hasRun = true;
   scheduleNextGap(macro.actions[0].gapMs);
   m_state = State::PlayingWait;
 }
 
 void HidPlayer::stop() {
+  if (isPlaying()) {
+    m_lastElapsedMs = millis() - m_runStartedMs;
+  }
   if (CFG_PHYSICAL_PADS_ENABLE && m_pads != nullptr) {
     m_pads->releaseAll();
   } else {
@@ -99,7 +107,10 @@ void HidPlayer::testPoint(uint8_t point, uint16_t holdMs) {
 const char* HidPlayer::stateName() const {
   switch (m_state) {
     case State::Idle:
-      return "idle";
+      if (!m_hasRun) {
+        return "ready";
+      }
+      return m_completedCycles >= m_cyclesTotal ? "complete" : "stopped";
     case State::PlayingWait:
     case State::PlayingGap:
       return "waiting";
@@ -110,7 +121,28 @@ const char* HidPlayer::stateName() const {
     case State::PlayingHold:
       return "holding";
   }
-  return "idle";
+  return "ready";
+}
+
+uint16_t HidPlayer::totalCycles() const {
+  if (m_cyclesTotal != 0) {
+    return m_cyclesTotal;
+  }
+  return m_timeline.macro().loopCount == 0 ? 1 : m_timeline.macro().loopCount;
+}
+
+uint32_t HidPlayer::elapsedMs() const {
+  return isPlaying() ? millis() - m_runStartedMs : m_lastElapsedMs;
+}
+
+uint32_t HidPlayer::remainingMs() const {
+  if (!isPlaying()) {
+    return 0;
+  }
+  const uint32_t deadline =
+      m_state == State::PlayingPress ? m_releaseMs : m_nextMs;
+  const int32_t remaining = static_cast<int32_t>(deadline - millis());
+  return remaining > 0 ? static_cast<uint32_t>(remaining) : 0;
 }
 
 void HidPlayer::scheduleNextGap(uint32_t gapMs) {
@@ -152,6 +184,7 @@ void HidPlayer::finishAction() {
     return;
   }
 
+  ++m_completedCycles;
   if (m_cyclesLeft > 1) {
     --m_cyclesLeft;
     m_actionIndex = 0;
@@ -162,4 +195,5 @@ void HidPlayer::finishAction() {
   m_state = State::Idle;
   m_actionIndex = 0;
   m_cyclesLeft = 0;
+  m_lastElapsedMs = millis() - m_runStartedMs;
 }

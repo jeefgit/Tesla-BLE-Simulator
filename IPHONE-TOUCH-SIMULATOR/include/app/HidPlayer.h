@@ -24,6 +24,11 @@ class HidPlayer {
            m_state == State::PlayingGap;
   }
   const char* stateName() const;
+  uint16_t completedCycles() const { return m_completedCycles; }
+  uint16_t totalCycles() const;
+  uint8_t currentActionIndex() const { return m_actionIndex; }
+  uint32_t elapsedMs() const;
+  uint32_t remainingMs() const;
 
  private:
   enum class State : uint8_t {
@@ -45,6 +50,11 @@ class HidPlayer {
   State m_state = State::Idle;
   uint8_t m_actionIndex = 0;
   uint16_t m_cyclesLeft = 0;
+  uint16_t m_cyclesTotal = 0;
+  uint16_t m_completedCycles = 0;
   uint32_t m_nextMs = 0;
   uint32_t m_releaseMs = 0;
+  uint32_t m_runStartedMs = 0;
+  uint32_t m_lastElapsedMs = 0;
+  bool m_hasRun = false;
 };

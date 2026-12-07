@@ -15,7 +15,7 @@
 
 // HID 模式应用（P1–P3）：
 //   - 复用 RoundDisplay / CST9217 触摸；
-//   - 屏幕显示 BLE 状态、触摸坐标、最近一次命令结果；
+//   - 屏幕显示 BLE 状态和回放进度，仅提供 PLAY / STOP 触摸操作；
 //   - 串口命令驱动 Report 1/7（MOV/ABS/CLICK/HOLD/CENTER）。
 class HidApp {
  public:
@@ -30,9 +30,9 @@ class HidApp {
   void printHelp();
   void printStatus();
   void updateBleUi();
+  void updateRuntimeUi();
   void showResult(const char* text);
-  void updatePointUi();
-  bool pointHit(int16_t x, int16_t y);
+  void handleScreenTouch(int16_t x, int16_t y);
 
   RoundDisplay m_display;
   Cst9217Touch m_touch;
@@ -46,10 +46,11 @@ class HidApp {
   bool m_hidReady = false;
 
   lv_obj_t* m_statusLabel = nullptr;
-  lv_obj_t* m_touchLabel = nullptr;
-  lv_obj_t* m_cmdLabel = nullptr;
-  lv_obj_t* m_dot = nullptr;
-  lv_obj_t* m_pointLabels[hid::kPointCount] = {};
+  lv_obj_t* m_runLabel = nullptr;
+  lv_obj_t* m_roundLabel = nullptr;
+  lv_obj_t* m_actionLabel = nullptr;
+  lv_obj_t* m_elapsedLabel = nullptr;
+  lv_obj_t* m_nextLabel = nullptr;
 
   char m_statusText[128] = {0};
   char m_cmdText[96] = {0};
@@ -57,8 +58,6 @@ class HidApp {
   uint32_t m_lastStatusMs = 0;
   uint32_t m_lastTouchMs = 0;
   bool m_touching = false;
-  int16_t m_lastX = 0;
-  int16_t m_lastY = 0;
 
   char m_line[CFG_HID_LINE_MAX] = {0};
   size_t m_lineLen = 0;
