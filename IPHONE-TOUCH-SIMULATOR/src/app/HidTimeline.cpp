@@ -15,7 +15,7 @@ constexpr char kPrefsLoopGapKey[] = "lgap";
 constexpr char kPrefsPointsKey[] = "points";
 constexpr char kPrefsActionsKey[] = "actions";
 constexpr char kPrefsActionCountKey[] = "count";
-constexpr uint8_t kPrefsVersion = 2;
+constexpr uint8_t kPrefsVersion = 3;
 
 struct StoredPoint {
   float x;
@@ -43,17 +43,17 @@ void HidTimeline::resetTemplate() {
   m_macro.points[3] = {0.800f, 0.530f, "Reward 3"};
   m_macro.points[4] = {0.920f, 0.086f, "Close"};
   m_macro.points[5] = {0.500f, 0.750f, "Final"};
-  m_macro.loopCount = 1;
+  m_macro.loopCount = 20;
   m_macro.loopGapMs = 180000;
   m_macro.actionCount = 8;
 
   m_macro.actions[0] = {0, 60, 0};
   m_macro.actions[1] = {1, 60, 1000};
-  m_macro.actions[2] = {4, 60, 12000};
+  m_macro.actions[2] = {4, 60, 15000};
   m_macro.actions[3] = {2, 60, 1000};
-  m_macro.actions[4] = {4, 60, 12000};
+  m_macro.actions[4] = {4, 60, 15000};
   m_macro.actions[5] = {3, 60, 1000};
-  m_macro.actions[6] = {4, 60, 12000};
+  m_macro.actions[6] = {4, 60, 15000};
   m_macro.actions[7] = {5, 60, 1000};
 }
 
@@ -125,7 +125,7 @@ bool HidTimeline::load() {
   }
 
   m_macro.actionCount = count;
-  m_macro.loopCount = prefs.getUShort(kPrefsLoopKey, 1);
+  m_macro.loopCount = prefs.getUShort(kPrefsLoopKey, 20);
   m_macro.loopGapMs = prefs.getUInt(kPrefsLoopGapKey, 180000);
   for (uint8_t i = 0; i < count; ++i) {
     if (actions[i].point >= kPointCount) {

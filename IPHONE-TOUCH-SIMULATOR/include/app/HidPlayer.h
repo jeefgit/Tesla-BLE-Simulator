@@ -14,6 +14,7 @@ class HidPlayer {
   void loop();
   void play();
   void stop();
+  void resetProgress();
   void testPoint(uint8_t point, uint16_t holdMs = 60);
 
   bool isPlaying() const {

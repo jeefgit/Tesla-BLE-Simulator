@@ -90,6 +90,19 @@ void HidPlayer::stop() {
   m_cyclesLeft = 0;
 }
 
+void HidPlayer::resetProgress() {
+  if (isPlaying()) {
+    return;
+  }
+  m_actionIndex = 0;
+  m_cyclesLeft = 0;
+  m_cyclesTotal = 0;
+  m_completedCycles = 0;
+  m_runStartedMs = 0;
+  m_lastElapsedMs = 0;
+  m_hasRun = false;
+}
+
 void HidPlayer::testPoint(uint8_t point, uint16_t holdMs) {
   if (point >= hid::kPointCount) {
     return;

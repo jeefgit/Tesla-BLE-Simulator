@@ -11,7 +11,7 @@
     { "id": 4, "name": "close",   "x": 0.920, "y": 0.086 },
     { "id": 5, "name": "final",   "x": 0.500, "y": 0.750 }
   ],
-  "loop": 1,
+  "loop": 20,
   "loop_gap_ms": 180000,
   "speed": 1.0,
   "actions": [

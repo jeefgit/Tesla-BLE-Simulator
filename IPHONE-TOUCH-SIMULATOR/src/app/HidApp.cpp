@@ -11,10 +11,12 @@
 namespace {
 
 constexpr int32_t kControlsY = 372;
-constexpr int32_t kControlWidth = 150;
+constexpr int32_t kControlWidth = 120;
 constexpr int32_t kControlHeight = 52;
-constexpr int32_t kPlayX = 68;
-constexpr int32_t kStopX = 248;
+constexpr int32_t kRoundsX = 28;
+constexpr int32_t kPlayX = 173;
+constexpr int32_t kStopX = 318;
+constexpr uint16_t kRoundPresets[] = {1, 3, 5, 10, 20};
 
 void formatDuration(char* buffer, size_t size, uint32_t ms) {
   const uint32_t seconds = ms / 1000;
@@ -22,6 +24,17 @@ void formatDuration(char* buffer, size_t size, uint32_t ms) {
            static_cast<unsigned long>(seconds / 3600),
            static_cast<unsigned long>((seconds / 60) % 60),
            static_cast<unsigned long>(seconds % 60));
+}
+
+uint16_t nextRoundPreset(uint16_t current) {
+  for (uint8_t i = 0; i < sizeof(kRoundPresets) / sizeof(kRoundPresets[0]);
+       ++i) {
+    if (kRoundPresets[i] == current) {
+      return kRoundPresets[(i + 1) %
+                           (sizeof(kRoundPresets) / sizeof(kRoundPresets[0]))];
+    }
+  }
+  return kRoundPresets[0];
 }
 
 }  // namespace
@@ -124,7 +137,7 @@ void HidApp::buildUi() {
   lv_obj_align(m_runLabel, LV_ALIGN_TOP_MID, 0, 128);
 
   m_roundLabel = lv_label_create(scr);
-  lv_label_set_text(m_roundLabel, "Rounds completed: 0 / 1");
+  lv_label_set_text(m_roundLabel, "Rounds completed: 0 / 20");
   lv_obj_set_width(m_roundLabel, 420);
   lv_obj_set_style_text_align(m_roundLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(m_roundLabel, &lv_font_montserrat_18, 0);
@@ -155,22 +168,26 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_color(m_nextLabel, lv_color_hex(0xB8C2CC), 0);
   lv_obj_align(m_nextLabel, LV_ALIGN_TOP_MID, 0, 313);
 
-  const char* controls[] = {"PLAY", "STOP"};
-  const int32_t controlX[] = {kPlayX, kStopX};
-  for (uint8_t i = 0; i < 2; ++i) {
+  const char* controls[] = {"ROUNDS: --", "PLAY", "STOP"};
+  const int32_t controlX[] = {kRoundsX, kPlayX, kStopX};
+  for (uint8_t i = 0; i < 3; ++i) {
     lv_obj_t* button = lv_obj_create(scr);
     lv_obj_remove_style_all(button);
     lv_obj_set_pos(button, controlX[i], kControlsY);
     lv_obj_set_size(button, kControlWidth, kControlHeight);
     lv_obj_set_style_radius(button, 8, 0);
-    lv_obj_set_style_bg_color(
-        button, lv_color_hex(i == 0 ? 0x126A91 : 0x782C36), 0);
+    const uint32_t color = i == 1 ? 0x126A91 : (i == 2 ? 0x782C36 : 0x17364A);
+    lv_obj_set_style_bg_color(button, lv_color_hex(color), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_t* label = lv_label_create(button);
     lv_label_set_text(label, controls[i]);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
+    lv_obj_set_style_text_font(
+        label, i == 0 ? &lv_font_montserrat_14 : &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
+    if (i == 0) {
+      m_roundButtonLabel = label;
+    }
   }
 }
 
@@ -202,6 +219,26 @@ void HidApp::pollTouch() {
 
 void HidApp::handleScreenTouch(int16_t x, int16_t y) {
   if (y < kControlsY || y >= kControlsY + kControlHeight) {
+    return;
+  }
+
+  if (x >= kRoundsX && x < kRoundsX + kControlWidth) {
+    hid::Macro& macro = m_timeline.macro();
+    const uint16_t previous = macro.loopCount;
+    macro.loopCount = nextRoundPreset(previous);
+    if (!m_timeline.save()) {
+      macro.loopCount = previous;
+      showResult("ERR saving round count");
+    } else {
+      if (!m_player.isPlaying()) {
+        m_player.resetProgress();
+      }
+      char result[48];
+      snprintf(result, sizeof(result), "Rounds set to %u for next play",
+               static_cast<unsigned>(macro.loopCount));
+      showResult(result);
+    }
+    updateRuntimeUi();
     return;
   }
 
@@ -418,6 +455,7 @@ void HidApp::handleCommand(char* line) {
   if (strcasecmp(cmd, "TEMPLATE") == 0) {
     m_timeline.resetTemplate();
     m_timeline.save();
+    m_player.resetProgress();
     updateRuntimeUi();
     showResult("3-ad template loaded");
     return;
@@ -428,6 +466,7 @@ void HidApp::handleCommand(char* line) {
   }
   if (strcasecmp(cmd, "LOAD") == 0) {
     if (m_timeline.load()) {
+      m_player.resetProgress();
       updateRuntimeUi();
       showResult("Macro loaded");
     } else {
@@ -458,6 +497,7 @@ void HidApp::handleCommand(char* line) {
     }
     m_timeline.macro().loopCount = static_cast<uint16_t>(count);
     m_timeline.save();
+    m_player.resetProgress();
     snprintf(result, sizeof(result), "LOOP %u", count);
     showResult(result);
     updateRuntimeUi();
@@ -596,6 +636,10 @@ void HidApp::updateRuntimeUi() {
   lv_label_set_text_fmt(m_roundLabel, "Rounds completed: %u / %u",
                         static_cast<unsigned>(m_player.completedCycles()),
                         static_cast<unsigned>(m_player.totalCycles()));
+  const uint16_t configuredRounds =
+      m_timeline.macro().loopCount == 0 ? 1 : m_timeline.macro().loopCount;
+  lv_label_set_text_fmt(m_roundButtonLabel, "ROUNDS: %u",
+                        static_cast<unsigned>(configuredRounds));
 
   if (playing) {
     const hid::Macro& macro = m_timeline.macro();
