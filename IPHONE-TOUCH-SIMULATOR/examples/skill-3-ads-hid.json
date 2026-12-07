@@ -12,7 +12,7 @@
     { "id": 5, "name": "final",   "x": 0.500, "y": 0.750 }
   ],
   "loop": 1,
-  "loop_gap_ms": 60000,
+  "loop_gap_ms": 180000,
   "speed": 1.0,
   "actions": [
     { "type": "click", "point": 0, "hold_ms": 60, "gap_ms": 0 },
