@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "name": "skill-3-ads",
+  "description": "点击技能 -> 三个奖励按钮 -> 每个看 10s 视频 -> 点右上角关闭",
+  "pads": [
+    { "id": 0, "name": "skill",   "x": 0.88, "y": 0.86 },
+    { "id": 1, "name": "reward1", "x": 0.50, "y": 0.42 },
+    { "id": 2, "name": "reward2", "x": 0.50, "y": 0.55 },
+    { "id": 3, "name": "reward3", "x": 0.50, "y": 0.68 },
+    { "id": 4, "name": "close",   "x": 0.95, "y": 0.05 }
+  ],
+  "loop": 1,
+  "loop_gap_ms": 60000,
+  "speed": 1.0,
+  "actions": [
+    { "type": "tap", "pad": 0, "hold_ms": 60, "gap_ms": 0 },
+    { "type": "tap", "pad": 1, "hold_ms": 60, "gap_ms": 1200 },
+    { "type": "tap", "pad": 4, "hold_ms": 60, "gap_ms": 12000 },
+    { "type": "tap", "pad": 2, "hold_ms": 60, "gap_ms": 1000 },
+    { "type": "tap", "pad": 4, "hold_ms": 60, "gap_ms": 12000 },
+    { "type": "tap", "pad": 3, "hold_ms": 60, "gap_ms": 1000 },
+    { "type": "tap", "pad": 4, "hold_ms": 60, "gap_ms": 12000 }
+  ]
+}
