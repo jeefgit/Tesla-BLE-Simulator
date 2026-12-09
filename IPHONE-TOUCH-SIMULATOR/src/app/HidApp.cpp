@@ -168,7 +168,7 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_color(m_nextLabel, lv_color_hex(0xB8C2CC), 0);
   lv_obj_align(m_nextLabel, LV_ALIGN_TOP_MID, 0, 313);
 
-  const char* controls[] = {"ROUNDS: --", "PLAY", "STOP"};
+  const char* controls[] = {"ROUNDS: --", "PLAY", "TEMPLATE"};
   const int32_t controlX[] = {kRoundsX, kPlayX, kStopX};
   for (uint8_t i = 0; i < 3; ++i) {
     lv_obj_t* button = lv_obj_create(scr);
@@ -187,6 +187,8 @@ void HidApp::buildUi() {
     lv_obj_center(label);
     if (i == 0) {
       m_roundButtonLabel = label;
+    } else if (i == 1) {
+      m_playButtonLabel = label;
     }
   }
 }
@@ -243,14 +245,26 @@ void HidApp::handleScreenTouch(int16_t x, int16_t y) {
   }
 
   if (x >= kPlayX && x < kPlayX + kControlWidth) {
-    m_player.play();
-    showResult("Playback started");
+    if (m_player.isPlaying()) {
+      m_player.stop();
+      showResult("Playback stopped");
+    } else {
+      m_player.play();
+      showResult("Playback started");
+    }
     updateRuntimeUi();
   } else if (x >= kStopX && x < kStopX + kControlWidth) {
-    m_player.stop();
-    showResult("Playback stopped");
-    updateRuntimeUi();
+    applyTemplate();
   }
+}
+
+void HidApp::applyTemplate() {
+  m_player.stop();
+  m_timeline.resetTemplate();
+  m_player.resetProgress();
+  updateRuntimeUi();
+  showResult(m_timeline.save() ? "Default template restored"
+                               : "ERR saving template");
 }
 
 void HidApp::pollSerial() {
@@ -453,11 +467,7 @@ void HidApp::handleCommand(char* line) {
     return;
   }
   if (strcasecmp(cmd, "TEMPLATE") == 0) {
-    m_timeline.resetTemplate();
-    m_timeline.save();
-    m_player.resetProgress();
-    updateRuntimeUi();
-    showResult("3-ad template loaded");
+    applyTemplate();
     return;
   }
   if (strcasecmp(cmd, "SAVE") == 0) {
@@ -617,6 +627,7 @@ void HidApp::updateBleUi() {
 
 void HidApp::updateRuntimeUi() {
   const bool playing = m_player.isPlaying();
+  lv_label_set_text(m_playButtonLabel, playing ? "STOP" : "PLAY");
   const char* state = m_player.stateName();
   if (strcmp(state, "ready") == 0) {
     state = "READY";

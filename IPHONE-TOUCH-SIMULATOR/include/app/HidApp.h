@@ -15,7 +15,7 @@
 
 // HID 模式应用（P1–P3）：
 //   - 复用 RoundDisplay / CST9217 触摸；
-//   - 屏幕显示 BLE 状态和回放进度，仅提供 PLAY / STOP 触摸操作；
+//   - 屏幕显示 BLE 状态和回放进度，提供轮数、播放/停止和模板操作；
 //   - 串口命令驱动 Report 1/7（MOV/ABS/CLICK/HOLD/CENTER）。
 class HidApp {
  public:
@@ -31,6 +31,7 @@ class HidApp {
   void printStatus();
   void updateBleUi();
   void updateRuntimeUi();
+  void applyTemplate();
   void showResult(const char* text);
   void handleScreenTouch(int16_t x, int16_t y);
 
@@ -52,6 +53,7 @@ class HidApp {
   lv_obj_t* m_elapsedLabel = nullptr;
   lv_obj_t* m_nextLabel = nullptr;
   lv_obj_t* m_roundButtonLabel = nullptr;
+  lv_obj_t* m_playButtonLabel = nullptr;
 
   char m_statusText[128] = {0};
   char m_cmdText[96] = {0};
