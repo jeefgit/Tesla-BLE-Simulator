@@ -10,12 +10,15 @@
 
 namespace {
 
-constexpr int32_t kControlsY = 372;
-constexpr int32_t kControlWidth = 120;
-constexpr int32_t kControlHeight = 52;
-constexpr int32_t kRoundsX = 28;
-constexpr int32_t kPlayX = 173;
-constexpr int32_t kStopX = 318;
+constexpr int32_t kControlsY = 338;
+constexpr int32_t kSecondControlsY = 392;
+constexpr int32_t kControlWidth = 104;
+constexpr int32_t kControlHeight = 48;
+constexpr int32_t kLeftControlX = 126;
+constexpr int32_t kRightControlX = 236;
+constexpr uint8_t kAdClosePoint = 4;
+constexpr uint32_t kShortAdWaitMs = 15000;
+constexpr uint32_t kLongAdWaitMs = 35000;
 constexpr uint16_t kRoundPresets[] = {1, 3, 5, 10, 20};
 
 void formatDuration(char* buffer, size_t size, uint32_t ms) {
@@ -35,6 +38,15 @@ uint16_t nextRoundPreset(uint16_t current) {
     }
   }
   return kRoundPresets[0];
+}
+
+uint32_t currentAdWaitMs(const hid::Macro& macro) {
+  for (uint8_t i = 0; i < macro.actionCount; ++i) {
+    if (macro.actions[i].point == kAdClosePoint) {
+      return macro.actions[i].gapMs;
+    }
+  }
+  return kLongAdWaitMs;
 }
 
 }  // namespace
@@ -168,27 +180,33 @@ void HidApp::buildUi() {
   lv_obj_set_style_text_color(m_nextLabel, lv_color_hex(0xB8C2CC), 0);
   lv_obj_align(m_nextLabel, LV_ALIGN_TOP_MID, 0, 313);
 
-  const char* controls[] = {"ROUNDS: --", "PLAY", "TEMPLATE"};
-  const int32_t controlX[] = {kRoundsX, kPlayX, kStopX};
-  for (uint8_t i = 0; i < 3; ++i) {
+  const char* controls[] = {"ROUNDS: --", "PLAY", "WAIT: --", "TEMPLATE"};
+  const int32_t controlX[] = {kLeftControlX, kRightControlX,
+                              kLeftControlX, kRightControlX};
+  const int32_t controlY[] = {kControlsY, kControlsY, kSecondControlsY,
+                              kSecondControlsY};
+  for (uint8_t i = 0; i < 4; ++i) {
     lv_obj_t* button = lv_obj_create(scr);
     lv_obj_remove_style_all(button);
-    lv_obj_set_pos(button, controlX[i], kControlsY);
+    lv_obj_set_pos(button, controlX[i], controlY[i]);
     lv_obj_set_size(button, kControlWidth, kControlHeight);
     lv_obj_set_style_radius(button, 8, 0);
-    const uint32_t color = i == 1 ? 0x126A91 : (i == 2 ? 0x782C36 : 0x17364A);
+    const uint32_t color =
+        i == 1 ? 0x126A91 : (i == 3 ? 0x782C36 : 0x17364A);
     lv_obj_set_style_bg_color(button, lv_color_hex(color), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_t* label = lv_label_create(button);
     lv_label_set_text(label, controls[i]);
     lv_obj_set_style_text_font(
-        label, i == 0 ? &lv_font_montserrat_14 : &lv_font_montserrat_18, 0);
+        label, i == 1 ? &lv_font_montserrat_18 : &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
     if (i == 0) {
       m_roundButtonLabel = label;
     } else if (i == 1) {
       m_playButtonLabel = label;
+    } else if (i == 2) {
+      m_waitButtonLabel = label;
     }
   }
 }
@@ -220,11 +238,17 @@ void HidApp::pollTouch() {
 }
 
 void HidApp::handleScreenTouch(int16_t x, int16_t y) {
-  if (y < kControlsY || y >= kControlsY + kControlHeight) {
+  const bool firstRow =
+      y >= kControlsY && y < kControlsY + kControlHeight;
+  const bool secondRow =
+      y >= kSecondControlsY && y < kSecondControlsY + kControlHeight;
+  if ((!firstRow && !secondRow) ||
+      (x < kLeftControlX || x >= kRightControlX + kControlWidth)) {
     return;
   }
 
-  if (x >= kRoundsX && x < kRoundsX + kControlWidth) {
+  if (firstRow && x >= kLeftControlX &&
+      x < kLeftControlX + kControlWidth) {
     hid::Macro& macro = m_timeline.macro();
     const uint16_t previous = macro.loopCount;
     macro.loopCount = nextRoundPreset(previous);
@@ -244,7 +268,7 @@ void HidApp::handleScreenTouch(int16_t x, int16_t y) {
     return;
   }
 
-  if (x >= kPlayX && x < kPlayX + kControlWidth) {
+  if (firstRow && x >= kRightControlX) {
     if (m_player.isPlaying()) {
       m_player.stop();
       showResult("Playback stopped");
@@ -253,8 +277,41 @@ void HidApp::handleScreenTouch(int16_t x, int16_t y) {
       showResult("Playback started");
     }
     updateRuntimeUi();
-  } else if (x >= kStopX && x < kStopX + kControlWidth) {
+  } else if (secondRow && x >= kRightControlX) {
     applyTemplate();
+  } else if (secondRow && x >= kLeftControlX) {
+    hid::Macro& macro = m_timeline.macro();
+    uint32_t previousGaps[hid::kMaxActions];
+    bool foundAdWait = false;
+    for (uint8_t i = 0; i < macro.actionCount; ++i) {
+      previousGaps[i] = macro.actions[i].gapMs;
+      if (macro.actions[i].point == kAdClosePoint) {
+        foundAdWait = true;
+      }
+    }
+    if (!foundAdWait) {
+      showResult("ERR no ad wait steps");
+      return;
+    }
+
+    const uint32_t waitMs = currentAdWaitMs(macro) == kShortAdWaitMs
+                                ? kLongAdWaitMs
+                                : kShortAdWaitMs;
+    for (uint8_t i = 0; i < macro.actionCount; ++i) {
+      if (macro.actions[i].point == kAdClosePoint) {
+        macro.actions[i].gapMs = waitMs;
+      }
+    }
+    if (!m_timeline.save()) {
+      for (uint8_t i = 0; i < macro.actionCount; ++i) {
+        macro.actions[i].gapMs = previousGaps[i];
+      }
+      showResult("ERR saving ad wait");
+    } else {
+      showResult(waitMs == kShortAdWaitMs ? "Ad wait set to 15s"
+                                          : "Ad wait set to 35s");
+      updateRuntimeUi();
+    }
   }
 }
 
@@ -651,6 +708,10 @@ void HidApp::updateRuntimeUi() {
       m_timeline.macro().loopCount == 0 ? 1 : m_timeline.macro().loopCount;
   lv_label_set_text_fmt(m_roundButtonLabel, "ROUNDS: %u",
                         static_cast<unsigned>(configuredRounds));
+  lv_label_set_text_fmt(m_waitButtonLabel, "WAIT: %us",
+                        static_cast<unsigned>(currentAdWaitMs(
+                                                  m_timeline.macro()) /
+                                              1000));
 
   if (playing) {
     const hid::Macro& macro = m_timeline.macro();

@@ -54,6 +54,7 @@ class HidApp {
   lv_obj_t* m_nextLabel = nullptr;
   lv_obj_t* m_roundButtonLabel = nullptr;
   lv_obj_t* m_playButtonLabel = nullptr;
+  lv_obj_t* m_waitButtonLabel = nullptr;
 
   char m_statusText[128] = {0};
   char m_cmdText[96] = {0};
