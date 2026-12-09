@@ -12,16 +12,16 @@
     { "id": 5, "name": "final",   "x": 0.500, "y": 0.750 }
   ],
   "loop": 20,
-  "loop_gap_ms": 180000,
+  "loop_gap_ms": 10000,
   "speed": 1.0,
   "actions": [
     { "type": "click", "point": 0, "hold_ms": 60, "gap_ms": 0 },
-    { "type": "click", "point": 1, "hold_ms": 60, "gap_ms": 1000 },
-    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 12000 },
+    { "type": "click", "point": 1, "hold_ms": 60, "gap_ms": 3000 },
+    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 35000 },
     { "type": "click", "point": 2, "hold_ms": 60, "gap_ms": 1000 },
-    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 12000 },
+    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 35000 },
     { "type": "click", "point": 3, "hold_ms": 60, "gap_ms": 1000 },
-    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 12000 },
+    { "type": "click", "point": 4, "hold_ms": 60, "gap_ms": 35000 },
     { "type": "click", "point": 5, "hold_ms": 60, "gap_ms": 1000 }
   ]
 }
